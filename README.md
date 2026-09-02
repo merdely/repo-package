@@ -4,14 +4,14 @@
 
 Currently this script supports Github
 
-### Future features
+### Planned Features
 
 - Codeberg
 - Forgejo
 - Gitea
 - Gitlab
 
-## Supported filetypes
+## Supported Filetypes
 
 - tarball
 - zipfile
@@ -21,9 +21,13 @@ Currently this script supports Github
 - rpm file
 - pacman package file
 
-## Other features
+## Other Features
 
 - Supports both local and installation over SSH (with --host)
+
+### Planned Features
+
+- Support for using tokens with repos
 
 ## Configuration
 
