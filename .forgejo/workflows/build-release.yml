@@ -1,0 +1,91 @@
+name: Build Release
+
+# Builds repo-package for every platform and publishes a release.
+# Runs when a version tag is pushed. Run it by hand to build a tag again; that
+# replaces the release of that tag.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build, like v0.9.8'
+        required: true
+        type: string
+
+jobs:
+  release:
+    runs-on: ubuntu
+    steps:
+      - name: Determine tag
+        id: tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: echo "tag=v${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 'stable'
+          cache: false
+
+      - name: Install make
+        run: command -v make || { sudo apt-get update -y && sudo apt-get install -y make; }
+
+      - name: Check that the tag matches version.go
+        id: source
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          version=$(make -s version)
+          if [ "$TAG" != "v$version" ]; then
+            echo "Tag $TAG does not match version $version in version.go" >&2
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: make check
+
+      - name: Build
+        id: build
+        run: |
+          make dist
+          git log -1 --format=%B > dist/notes.md
+
+      - name: Create release
+        id: release
+        uses: actions/forgejo-release@v2
+        with:
+          direction: upload
+          token: ${{ secrets.FORGEJO_TOKEN }}
+          tag: ${{ steps.tag.outputs.tag }}
+          sha: ${{ steps.source.outputs.sha }}
+          release-dir: dist/release
+          release-notes-file: dist/notes.md
+          override: ${{ github.event_name == 'workflow_dispatch' }}
+
+      - name: Send Email Notification
+        if: always() && secrets.SMTP_PASSWORD != ''
+        continue-on-error: true
+        uses: actions/custom-send-email@main
+        with:
+          email_notification: ${{ vars.EMAIL_NOTIFICATION || 'true' }}
+          smtp_server: ${{ vars.SMTP_SERVER || 'smtp.erdely.in:587' }}
+          subject: "${{ github.repository }} ${{ steps.tag.outputs.tag }}: release ${{ steps.release.outcome == 'success' && 'published' || 'FAILED' }}"
+          message_body: "Build: ${{ steps.build.outcome }}\\nRelease: ${{ steps.release.outcome }}\\n\\n${{ github.server_url }}/${{ github.repository }}/releases"
+          smtp_to_address: ${{ vars.SMTP_TO_ADDRESS || 'mike@erdelynet.com' }}
+          smtp_to_name: ${{ vars.SMTP_TO_NAME || 'Michael Erdely' }}
+          smtp_from_address: ${{ vars.SMTP_FROM_ADDRESS || 'git@erdelynet.com' }}
+          smtp_ssl: ${{ vars.SMTP_SSL || 'true' }}
+          smtp_username: ${{ vars.SMTP_USERNAME || 'forgejo_actions' }}
+          smtp_password: ${{ secrets.SMTP_PASSWORD }}
+          smtp_resolve: ${{ vars.SMTP_RESOLVE }}
+          smtp_verbose: ${{ vars.SMTP_VERBOSE || 'false' }}

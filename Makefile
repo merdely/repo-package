@@ -1,7 +1,7 @@
 # make            build ./repo-package
 # make check      check formatting, vet and run all tests
 # make install    install into $(PREFIX)/bin (run make first, then sudo make install)
-# make dist       build release archives and checksums in dist/
+# make dist       build release archives and checksums in dist/release/
 # make clean      remove what make built
 
 GO      ?= go
@@ -10,12 +10,12 @@ DESTDIR ?=
 
 VERSION := $(shell sed -n 's/^const version = "\(.*\)"$$/\1/p' version.go)
 SOURCES := go.mod go.sum $(wildcard *.go internal/*/*.go)
-ARCHES  := amd64 arm64
-DIST    := $(ARCHES:%=dist/repo-package_$(VERSION)_linux_%.tar.gz)
+PLATFORMS := linux_amd64 linux_arm64 freebsd_amd64 openbsd_amd64 darwin_amd64 darwin_arm64
+DIST    := $(PLATFORMS:%=dist/release/repo-package_$(VERSION)_%.tar.gz)
 # A static binary, without paths of the machine that built it.
 BUILD   := CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w"
 
-.PHONY: all build check test vet fmt install uninstall dist clean
+.PHONY: all build check test vet fmt install uninstall dist version clean
 
 all: build
 
@@ -45,15 +45,19 @@ install: repo-package
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/bin/repo-package"
 
-# The file names follow the pattern repo-package itself looks for.
+# The file names follow the pattern repo-package itself looks for. dist/release
+# holds only files to publish: the release workflow uploads everything in it.
 dist: $(DIST)
-	cd dist && sha256sum $(notdir $(DIST)) > repo-package_$(VERSION)_checksums.txt
+	cd dist/release && sha256sum $(notdir $(DIST)) > repo-package_$(VERSION)_checksums.txt
 
-dist/repo-package_$(VERSION)_linux_%.tar.gz: $(SOURCES) README.md config.example.toml
-	mkdir -p dist/linux-$*
-	GOOS=linux GOARCH=$* $(BUILD) -o dist/linux-$*/repo-package .
-	cp README.md config.example.toml dist/linux-$*/
-	tar -C dist/linux-$* -czf $@ repo-package README.md config.example.toml
+dist/release/repo-package_$(VERSION)_%.tar.gz: $(SOURCES) README.md config.example.toml
+	mkdir -p dist/release dist/build/$*
+	GOOS=$(word 1,$(subst _, ,$*)) GOARCH=$(word 2,$(subst _, ,$*)) $(BUILD) -o dist/build/$*/repo-package .
+	cp README.md config.example.toml dist/build/$*/
+	tar -C dist/build/$* -czf $@ repo-package README.md config.example.toml
+
+version:
+	@echo $(VERSION)
 
 clean:
 	rm -rf repo-package dist

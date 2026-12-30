@@ -31,8 +31,19 @@ others still go ahead, and the exit status is 1.
     make
     sudo make install      # into /usr/local/bin; or: make install PREFIX=~/.local
 
-`make check` runs the tests. `make dist` puts archives for amd64 and arm64, with
-checksums, in `dist/`, ready to attach to a release. Building needs Go 1.23 or newer.
+`make check` runs the tests. Building needs Go 1.23 or newer, and GNU make (`gmake` on
+the BSDs).
+
+## Releases
+
+Pushing a tag like `v0.9.8` runs `.forgejo/workflows/build-release.yml`. It tests, builds
+for Linux (amd64, arm64), macOS (amd64, arm64), FreeBSD (amd64) and OpenBSD (amd64), and
+publishes the release. The tag must match the version in `version.go`. `make dist` builds
+the same files in `dist/release/`.
+
+repo-package can then update itself:
+
+    repo-package src.erdely.in/mike/repo-package
 
 ## Options
 
