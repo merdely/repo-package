@@ -1,0 +1,106 @@
+# Example configuration. Copy to ~/.config/repo-package/config.toml.
+#
+# [package.NAME]   NAME is what you type; it may stand for any repo
+# repo           = "owner/repo"  default: NAME/NAME on GitHub
+# bin            = "file"        installed file name (default: the repo name)
+# srcbin         = "regex"       name of the binary inside an archive (default: bin)
+# pkgname        = "name"        name the package manager uses (default: the repo name)
+# regex          = "regex"       which release file to use, matched against its URL
+# type           = "deb|rpm|pacman|tar|zip|executable|appimage"   always use this type
+# dest           = "/dir"        directory for binaries (default: /usr/local/bin)
+# release_search = "regex"       use the newest release whose whole tag matches
+#
+# {ARCH}, {SYSTEM} and {STDLIB} work in regex and srcbin.
+# An entry whose regex names a tar or zip file uses that file even on hosts that
+# could use a deb or rpm. Remove the regex to prefer native packages.
+#
+# [host.NAME]      overrides detection for one host, named as given to --host
+# arch   = "amd64|arm64"
+# stdlib = "gnu|musl"
+
+[package.chezmoi]
+repo = 'twpayne/chezmoi'
+
+[package.jqp]
+repo = 'noahgorstein/jqp'
+
+[package.lazydocker]
+repo = 'jesseduffield/lazydocker'
+
+[package.alloy]
+repo = 'grafana/alloy'
+srcbin = 'alloy-{SYSTEM}-{ARCH}'
+regex = '/alloy-{SYSTEM}-{ARCH}\.zip$'
+dest = '/usr/local/sbin'
+
+[package.atuin]
+repo = 'atuinsh/atuin'
+regex = '/atuin-{ARCH}-unknown-{SYSTEM}-{STDLIB}\.tar\.gz$'
+
+[package.logseq]
+repo = 'logseq/logseq'
+type = 'appimage'
+
+[package.neovim]
+repo = 'neovim/neovim'
+bin = 'nvim'
+type = 'appimage'
+
+[package.netbird]
+repo = 'netbirdio/netbird'
+regex = '/netbird_[0-9.-]+_{SYSTEM}_{ARCH}.tar.gz'
+dest = '/usr/local/sbin'
+
+[package.shfmt]
+repo = 'mvdan/sh'
+bin = 'shfmt'
+regex = '/shfmt_.*_{SYSTEM}_{ARCH}$'
+
+[package.VictoriaLogs]
+repo = 'VictoriaMetrics/VictoriaLogs'
+bin = 'victoria-logs-prod'
+regex = '/victoria-logs-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.VictoriaMetrics]
+repo = 'VictoriaMetrics/VictoriaMetrics'
+bin = 'victoria-metrics-prod'
+regex = '/victoria-metrics-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.VictoriaTraces]
+repo = 'VictoriaMetrics/VictoriaTraces'
+bin = 'victoria-traces-prod'
+regex = '/victoria-traces-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.vmagent]
+repo = 'VictoriaMetrics/VictoriaMetrics'
+bin = 'vmagent-prod'
+regex = '/vmutils-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.vmauth]
+repo = 'VictoriaMetrics/VictoriaMetrics'
+bin = 'vmauth-prod'
+regex = '/vmutils-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.vlagent]
+repo = 'VictoriaMetrics/VictoriaLogs'
+bin = 'vlagent-prod'
+regex = '/vlutils-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+dest = '/usr/local/sbin'
+
+[package.vlogscli]
+repo = 'VictoriaMetrics/VictoriaLogs'
+bin = 'vlogscli-prod'
+regex = '/vlutils-{SYSTEM}-{ARCH}-v[0-9.]+\.tar\.gz$'
+
+[package.vector]
+repo = 'vectordotdev/vector'
+bin = 'vector'
+regex = '/vector-[0-9.]+-{ARCH}-unknown-{SYSTEM}-gnu\.tar\.gz$'
+type = 'tar'
+release_search = 'v[0-9].*'
+dest = '/usr/local/sbin'

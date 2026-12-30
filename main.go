@@ -1,0 +1,321 @@
+// Command repo-package installs programs from the releases of git repos,
+// here or on other machines over ssh.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"repo-package/internal/config"
+	"repo-package/internal/forge"
+	"repo-package/internal/host"
+	"repo-package/internal/install"
+	"repo-package/internal/match"
+)
+
+const usage = `usage: repo-package [options] [--host HOST[,HOST...]] --package REPO
+
+Installs the latest release of REPO: the host's own package type (deb, rpm or
+pacman) when the release has one, otherwise a binary.
+
+  --host HOSTS       install on these hosts as root over ssh; repeatable
+                     (default: this machine, using sudo)
+  --package REPO     github.com/owner/repo, owner/repo or a name from the config;
+                     repeatable, and "--package" itself may be left out
+  --force            download and install even when up to date or newer
+  --test             print what would happen, change nothing
+  --dest DIR         directory for binaries (default /usr/local/bin)
+  --user             this machine only: binary in ~/.local/bin, no sudo
+  --arch ARCH        use amd64 or arm64 instead of detecting it
+  --stdlib LIB       use gnu or musl instead of detecting it
+  -c, --config FILE  config file (default ~/.config/repo-package/config.toml)
+  -v, --verbose      show the output of the commands that are run
+      --version      print the version
+  -h, --help         this text
+
+Use one type of file only:
+  -d, --deb    -r, --rpm    -p, --pacman
+  -t, --tar    -z, --zip    -x, --executable    -a, --appimage
+
+GITHUB_TOKEN, when set, raises GitHub's limit on requests.
+Exit status: 0 all good, 1 something failed, 2 bad usage or config.
+`
+
+type list []string
+
+func (l *list) String() string { return strings.Join(*l, ",") }
+
+func (l *list) Set(s string) error {
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			*l = append(*l, v)
+		}
+	}
+	return nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, forge.New)
+	stop()
+	os.Exit(code)
+}
+
+type options struct {
+	hosts, packages                     list
+	force, test, user, verbose, version bool
+	dest, arch, libc, config            string
+	kind                                match.Kind
+}
+
+func parse(args []string) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("repo-package", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Var(&o.hosts, "host", "")
+	fs.Var(&o.hosts, "hosts", "")
+	fs.Var(&o.packages, "package", "")
+	fs.BoolVar(&o.force, "force", false, "")
+	fs.BoolVar(&o.test, "test", false, "")
+	fs.BoolVar(&o.user, "user", false, "")
+	fs.BoolVar(&o.verbose, "v", false, "")
+	fs.BoolVar(&o.verbose, "verbose", false, "")
+	fs.BoolVar(&o.version, "version", false, "")
+	fs.StringVar(&o.dest, "dest", "", "")
+	fs.StringVar(&o.arch, "arch", "", "")
+	fs.StringVar(&o.libc, "stdlib", "", "")
+	fs.StringVar(&o.config, "c", "", "")
+	fs.StringVar(&o.config, "config", "", "")
+	for short, k := range map[string]match.Kind{"d": match.Deb, "r": match.RPM, "p": match.Pacman,
+		"t": match.Tar, "z": match.Zip, "x": match.Exec, "a": match.AppImage} {
+		set := func(string) error {
+			if o.kind != "" && o.kind != k {
+				return fmt.Errorf("only one file type can be given")
+			}
+			o.kind = k
+			return nil
+		}
+		fs.BoolFunc(short, "", set)
+		fs.BoolFunc(string(k), "", set)
+	}
+	// Options may follow package names.
+	for {
+		if err := fs.Parse(args); err != nil {
+			return o, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		if err := o.packages.Set(fs.Arg(0)); err != nil {
+			return o, err
+		}
+		args = fs.Args()[1:]
+	}
+
+	if o.version {
+		return o, nil
+	}
+	if len(o.packages) == 0 {
+		return o, errors.New("no package given")
+	}
+	hostGiven := false
+	fs.Visit(func(f *flag.Flag) { hostGiven = hostGiven || f.Name == "host" || f.Name == "hosts" })
+	if hostGiven && len(o.hosts) == 0 {
+		return o, errors.New("--host is empty") // an unset variable must not mean this machine
+	}
+	if !hostGiven {
+		o.hosts = list{host.Local}
+	}
+	o.hosts, o.packages = unique(o.hosts), unique(o.packages)
+	if o.arch != "" {
+		if _, err := match.ParseArch(o.arch); err != nil {
+			return o, err
+		}
+	}
+	if o.libc != "" {
+		if _, err := match.ParseLibc(o.libc); err != nil {
+			return o, err
+		}
+	}
+	if o.dest != "" && !filepath.IsAbs(o.dest) {
+		return o, errors.New("--dest must be an absolute path")
+	}
+	if o.user {
+		if len(o.hosts) != 1 || o.hosts[0] != host.Local {
+			return o, errors.New("--user works on this machine only, not with --host")
+		}
+		if o.kind.IsPackage() {
+			return o, fmt.Errorf("--user cannot install %s packages", o.kind)
+		}
+	}
+	return o, nil
+}
+
+func unique(in list) list {
+	seen := map[string]bool{}
+	var out list
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+type item struct {
+	target config.Target
+	rel    forge.Release
+	err    error
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge func(string) (forge.Forge, error)) int {
+	bad := func(err error) int {
+		fmt.Fprintln(stderr, "repo-package:", err)
+		return 2
+	}
+	o, err := parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(stdout, usage)
+		return 0
+	}
+	if err != nil {
+		return bad(fmt.Errorf("%w (see --help)", err))
+	}
+	if o.version {
+		fmt.Fprintln(stdout, "repo-package", version)
+		return 0
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return bad(err)
+	}
+	file := o.config
+	if file == "" {
+		file = filepath.Join(home, ".config", "repo-package", "config.toml")
+	}
+	cfg, err := config.Load(file, o.config != "")
+	if err != nil {
+		return bad(err)
+	}
+
+	// Check every package before touching any host.
+	var items []item
+	var forges []forge.Forge
+	for _, p := range o.packages {
+		t, err := cfg.Resolve(p)
+		if err != nil {
+			return bad(err)
+		}
+		f, err := newForge(t.Forge)
+		if err != nil {
+			return bad(fmt.Errorf("%s: %w", p, err))
+		}
+		items, forges = append(items, item{target: t}), append(forges, f)
+	}
+	// A short path: ssh sockets have a length limit.
+	dir, err := os.MkdirTemp("/tmp", "repo-package-")
+	if err != nil {
+		return bad(err)
+	}
+	defer os.RemoveAll(dir)
+
+	for i := range items {
+		it := &items[i]
+		it.rel, it.err = forges[i].Release(ctx, it.target.Owner, it.target.Name, it.target.ReleaseSearch)
+		if it.err != nil {
+			it.err = fmt.Errorf("%s: %w", it.target.Slug(), it.err)
+			continue
+		}
+		fmt.Fprintf(stdout, "%s: latest is %s\n", it.target.Slug(), it.rel.Tag)
+	}
+
+	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, BinaryOnly: o.user, Force: o.force, Test: o.test}
+	if o.user && in.Dest == "" {
+		in.Dest = filepath.Join(home, ".local", "bin")
+	}
+	width := 0
+	for _, h := range o.hosts {
+		width = max(width, len(h))
+	}
+	good, failed := 0, 0
+	for _, name := range o.hosts {
+		if ctx.Err() != nil {
+			break
+		}
+		var h *host.Host
+		var info host.Info
+		var hostErr error
+		if h, hostErr = host.Open(ctx, name, dir); hostErr == nil {
+			if o.verbose {
+				h.Verbose = stderr
+			}
+			info, hostErr = h.Probe(ctx, overrides(o, cfg, name))
+		}
+		for _, it := range items {
+			var res install.Result
+			err := hostErr
+			if err == nil {
+				err = it.err
+			}
+			if err == nil {
+				res, err = in.Install(ctx, h, info, it.target, it.rel)
+			}
+			text := res.Text
+			if err != nil {
+				failed++
+				text = "FAILED: " + err.Error()
+			} else {
+				good++
+			}
+			fmt.Fprintf(stdout, "%-*s  %-8s %-6s %s  %s\n", width, name,
+				dash(info.Distro), dash(info.Platform.Arch), it.target.Bin, text)
+			for _, n := range res.Notes {
+				fmt.Fprintf(stdout, "%-*s  note: %s\n", width, "", n)
+			}
+		}
+		if h != nil {
+			h.Close()
+		}
+	}
+	fmt.Fprintf(stdout, "%d ok, %d failed\n", good, failed)
+	if ctx.Err() != nil {
+		fmt.Fprintln(stderr, "repo-package: interrupted")
+		return 1
+	}
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// overrides combines the config's host entry with the command line, which wins.
+func overrides(o options, cfg *config.Config, name string) host.Overrides {
+	c, ok := cfg.Host[name]
+	if !ok {
+		c = cfg.Host[name[strings.LastIndex(name, "@")+1:]]
+	}
+	v := host.Overrides{Arch: c.Arch, Libc: c.Stdlib}
+	if o.arch != "" {
+		v.Arch = o.arch
+	}
+	if o.libc != "" {
+		v.Libc = o.libc
+	}
+	return v
+}

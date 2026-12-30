@@ -1,0 +1,294 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"repo-package/internal/forge"
+)
+
+// The fake ssh runs each script here, with a directory per host standing in
+// for its file system and fake package managers that keep a list in "db".
+// A fake package file holds just "NAME VERSION".
+var fakes = map[string]string{
+	"ssh": `
+for a; do prev=$last; last=$a; done
+case " $* " in
+*" -O exit "*) echo "$last exit" >>"$W/log"; exit 0;;
+*" -M "*) echo "$last connect" >>"$W/log"
+  [ -d "$W/hosts/${last#*@}" ] || { echo "ssh: connect to host ${last#*@} port 22: Connection refused" >&2; exit 255; }; exit 0;;
+esac
+# Root's login shell may not be POSIX, so every command must start its own sh.
+case "$last" in "sh -c '"*) ;; *) echo "command not wrapped in sh" >&2; exit 9;; esac
+export R="$W/hosts/${prev#*@}"
+script=$(printf '%s\n' "$last" | sed "s#/etc/os-release#$R/os-release#g; s#/usr/local/#$R/usr/local/#g")
+PATH="$R/bin:$W/remote:$PATH" exec sh -c "$script"`,
+	"remote/id":    `echo 0`,
+	"remote/uname": `[ "$1" = -s ] && echo Linux || cat "$R/arch"`,
+	"remote/ldd":   `cat "$R/ldd" 2>/dev/null || echo "ldd (GNU libc) 2.41"`,
+	"deb/dpkg":     `cat "$R/dpkgarch"`,
+	"deb/dpkg-query": `for n; do :; done
+sed -n "s/^$n /installed /p" "$R/db"`,
+	"deb/dpkg-deb": `for f; do :; done; cat "$f"`,
+	"deb/apt-get":  `echo "${0##*/} $*" >>"$R/calls"; for f; do :; done; sh "$W/add" "$f"`,
+	"rpm/rpm": `for n; do :; done
+case "$1" in -qp) cat "$n";; *) [ "$2" = --quiet ] && { grep -q "^$n " "$R/db"; exit; }; sed -n "s/^$n //p" "$R/db";; esac`,
+	"rpm/dnf": `echo "${0##*/} $*" >>"$R/calls"; for f; do :; done; sh "$W/add" "$f"`,
+	"pacman/pacman": `for n; do :; done
+case "$1" in -Qp) cat "$n";; -Q) grep "^$n " "$R/db";; -U) echo "${0##*/} $*" >>"$R/calls"; sh "$W/add" "$n";; esac`,
+}
+
+type world struct {
+	t         *testing.T
+	dir       string
+	downloads map[string]int
+	assets    []forge.Asset
+	bodies    map[string][]byte
+	tag       string
+}
+
+func (w *world) Release(_ context.Context, _, repo, _ string) (forge.Release, error) {
+	if repo == "gone" {
+		return forge.Release{}, fmt.Errorf("no such repo")
+	}
+	return forge.Release{Tag: w.tag, Assets: w.assets}, nil
+}
+
+func (w *world) write(name, body string) {
+	w.t.Helper()
+	p := filepath.Join(w.dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *world) read(name string) string {
+	b, _ := os.ReadFile(filepath.Join(w.dir, name))
+	return string(b)
+}
+
+func (w *world) asset(name, body string) {
+	w.bodies["/"+name] = []byte(body)
+	w.assets = append(w.assets, forge.Asset{Name: name, URL: "http://dl.test/" + name,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body)))})
+}
+
+func (w *world) host(name, id, like, family, arch, db string) {
+	h := "hosts/" + name + "/"
+	w.write(h+"os-release", "ID="+id+"\nID_LIKE=\""+like+"\"\n")
+	w.write(h+"arch", arch)
+	w.write(h+"dpkgarch", map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[arch])
+	w.write(h+"db", db)
+	for f, body := range fakes {
+		if family != "" && strings.HasPrefix(f, family+"/") {
+			w.write(h+"bin/"+filepath.Base(f), "#!/bin/sh\n"+body+"\n")
+		}
+	}
+	// Hide real package managers of the machine running the tests.
+	if err := os.MkdirAll(filepath.Join(w.dir, h, "usr/local/bin"), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, dir: t.TempDir(), downloads: map[string]int{}, bodies: map[string][]byte{}, tag: "v2.0.0"}
+	w.write("fake/ssh", "#!/bin/sh"+fakes["ssh"]+"\n")
+	for f, body := range fakes {
+		if strings.HasPrefix(f, "remote/") {
+			w.write(f, "#!/bin/sh\n"+body+"\n")
+		}
+	}
+	w.write("add", `read -r n v <"$1"; sed -i "/^$n /d" "$R/db"; echo "$n $v" >>"$R/db"`)
+	t.Setenv("W", w.dir)
+	t.Setenv("HOME", w.dir)
+	t.Setenv("PATH", filepath.Join(w.dir, "fake")+":"+os.Getenv("PATH"))
+	old := forge.Client.Transport
+	forge.Client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		w.downloads[r.URL.Path]++
+		_, _ = rec.Write(w.bodies[r.URL.Path])
+		return rec.Result(), nil
+	})
+	t.Cleanup(func() { forge.Client.Transport = old })
+
+	w.asset("tool_2.0.0_linux_amd64.deb", "tool 2.0.0\n")
+	w.asset("tool_2.0.0_linux_arm64.deb", "tool 2.0.0\n")
+	w.asset("tool-2.0.0-1.x86_64.rpm", "tool 2.0.0-1\n")
+	w.asset("tool_2.0.0_linux_amd64.pkg.tar.zst", "tool 2.0.0-1\n")
+	w.asset("tool_2.0.0_linux_amd64.tar.gz", targz("tool", "#!/bin/sh\necho tool version 2.0.0\n"))
+	return w
+}
+
+func targz(name, body string) string {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	a := tar.NewWriter(z)
+	_ = a.WriteHeader(&tar.Header{Name: "dir/" + name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+	_, _ = a.Write([]byte(body))
+	a.Close()
+	z.Close()
+	return b.String()
+}
+
+func (w *world) run(code int, args ...string) string {
+	w.t.Helper()
+	var out, errOut bytes.Buffer
+	got := run(context.Background(), args, &out, &errOut, func(string) (forge.Forge, error) { return w, nil })
+	if got != code {
+		w.t.Errorf("%v: exit %d, want %d\n%s%s", args, got, code, &out, &errOut)
+	}
+	return out.String() + errOut.String()
+}
+
+func (w *world) has(out string, lines ...string) {
+	w.t.Helper()
+	flat := strings.Join(strings.Fields(out), " ")
+	for _, l := range lines {
+		if !strings.Contains(flat, l) {
+			w.t.Errorf("missing %q in:\n%s", l, out)
+		}
+	}
+}
+
+func TestMixedHosts(t *testing.T) {
+	w := newWorld(t)
+	w.host("deb1", "debian", "", "deb", "x86_64", "")
+	w.host("deb2.example.com", "ubuntu", "debian", "deb", "x86_64", "tool 1.5.0\n")
+	w.host("deb3", "raspbian", "debian", "deb", "aarch64", "tool 2.0.0-1\n")
+	w.host("10.0.0.5", "manjaro", "arch", "pacman", "x86_64", "")
+	w.host("fed", "fedora", "", "rpm", "x86_64", "")
+	w.host("alp", "alpine", "", "", "x86_64", "")
+
+	out := w.run(1, "--host", "deb1,deb2.example.com", "--host", "deb3", "--host", "down,10.0.0.5", "--host", "fed,alp", "--package", "github.com/o/tool")
+	w.has(out, "deb1 debian amd64 tool installed 2.0.0 (deb)",
+		"deb2.example.com ubuntu amd64 tool updated 1.5.0 -> 2.0.0 (deb)",
+		"deb3 raspbian arm64 tool up to date (2.0.0-1)",
+		"down - - tool FAILED: ssh: connect to host down port 22: Connection refused",
+		"10.0.0.5 manjaro amd64 tool installed 2.0.0-1 (pacman)",
+		"fed fedora amd64 tool installed 2.0.0-1 (rpm)",
+		"alp alpine amd64 tool installed 2.0.0 (tar) in /usr/local/bin", "6 ok, 1 failed")
+	if n := w.downloads["/tool_2.0.0_linux_amd64.deb"]; n != 1 {
+		t.Errorf("deb downloaded %d times for two hosts", n)
+	}
+	if w.downloads["/tool_2.0.0_linux_arm64.deb"] != 0 {
+		t.Error("downloaded for a host that is up to date")
+	}
+	if !strings.Contains(w.read("log"), "root@10.0.0.5 connect") || !strings.Contains(w.read("log"), "root@deb2.example.com exit") {
+		t.Errorf("connections:\n%s", w.read("log"))
+	}
+
+	w.downloads = map[string]int{}
+	w.has(w.run(0, "--host", "deb1,10.0.0.5,fed,alp", "o/tool"), "4 ok, 0 failed", "alp alpine amd64 tool up to date (2.0.0)")
+	if len(w.downloads) != 0 {
+		t.Errorf("second run downloaded %v", w.downloads)
+	}
+	w.has(w.run(0, "--force", "--host", "deb1,fed", "o/tool"), "reinstalled 2.0.0 (deb)", "reinstalled 2.0.0-1 (rpm)")
+	if !strings.Contains(w.read("hosts/deb1/calls"), "--reinstall") || !strings.Contains(w.read("hosts/fed/calls"), "dnf reinstall") {
+		t.Error("force did not use the reinstall modes")
+	}
+}
+
+func TestDryRunChangesNothing(t *testing.T) {
+	w := newWorld(t)
+	w.host("a", "debian", "", "deb", "x86_64", "tool 1.0\n")
+	w.has(w.run(0, "--test", "--host", "a", "o/tool"), "would replace 1.0 with tool_2.0.0_linux_amd64.deb")
+	if len(w.downloads) != 0 || w.read("hosts/a/calls") != "" {
+		t.Error("--test was not a dry run")
+	}
+}
+
+func TestFailuresAreReported(t *testing.T) {
+	w := newWorld(t)
+	w.host("liar", "debian", "", "deb", "x86_64", "")
+	w.write("hosts/liar/bin/apt-get", "#!/bin/sh\nexit 0\n")
+	w.host("broken", "debian", "", "deb", "x86_64", "")
+	w.write("hosts/broken/bin/apt-get", "#!/bin/sh\necho 'E: Unmet dependencies.' >&2\nexit 100\n")
+	w.host("ok", "debian", "", "deb", "x86_64", "")
+	w.host("pi32", "debian", "", "deb", "aarch64", "")
+	w.write("hosts/pi32/dpkgarch", "armhf")
+	out := w.run(1, "--host", "liar,broken,pi32,ok", "o/gone", "o/tool")
+	w.has(out, "liar debian amd64 tool FAILED: the package manager reported success, but",
+		"broken debian amd64 tool FAILED: E: Unmet dependencies.",
+		`pi32 debian - tool FAILED: architecture "armhf" is not supported`,
+		"ok debian amd64 tool installed 2.0.0 (deb)", "gone FAILED: o/gone: no such repo", "1 ok, 7 failed")
+	w.has(w.run(1, "-r", "--host", "ok", "o/tool"), "debian cannot install rpm packages")
+
+	w.assets[0].SHA256 = "00"
+	w.host("fresh", "debian", "", "deb", "x86_64", "")
+	w.has(w.run(1, "--host", "fresh", "o/tool"), "checksum mismatch")
+	if w.read("hosts/fresh/calls") != "" {
+		t.Error("installed a file with a bad checksum")
+	}
+}
+
+func TestVersionsAndNames(t *testing.T) {
+	w := newWorld(t)
+	// "tool" is an unrelated newer distro package; the release ships "tl".
+	w.assets = nil
+	w.asset("tl_2.0.0_linux_amd64.deb", "tl 2.0.0\n")
+	w.host("a", "debian", "", "deb", "x86_64", "tool 9.0\n")
+	w.has(w.run(0, "--host", "a", "o/tool"), "installed 2.0.0 (deb)")
+	w.has(w.run(0, "--host", "a", "o/tool"), "up to date (2.0.0)")
+	w.host("b", "debian", "", "deb", "x86_64", "tl 3.0\n")
+	w.has(w.run(0, "--host", "b", "o/tool"), "left alone: installed 3.0 is newer")
+	w.has(w.run(0, "--force", "--host", "b", "o/tool"), "updated 3.0 -> 2.0.0 (deb)")
+
+	w.write("hosts/b/usr/local/bin/tool", "old")
+	w.has(w.run(0, "--force", "--host", "b", "o/tool"), "note: /usr/local/bin/tool also exists")
+}
+
+func TestBinaries(t *testing.T) {
+	w := newWorld(t)
+	w.host("a", "alpine", "", "", "x86_64", "")
+	w.write("hosts/a/usr/local/bin/tool", "#!/bin/sh\necho tool 1.0.0\n")
+	w.has(w.run(0, "--host", "a", "o/tool"), "updated 1.0.0 -> 2.0.0 (tar)")
+	if !strings.Contains(w.read("hosts/a/usr/local/bin/tool"), "2.0.0") {
+		t.Error("binary not replaced")
+	}
+	es, _ := os.ReadDir(filepath.Join(w.dir, "hosts/a/usr/local/bin"))
+	if len(es) != 1 {
+		t.Errorf("left-over files: %v", es)
+	}
+	w.host("d", "alpine", "", "", "x86_64", "")
+	_ = os.Mkdir(filepath.Join(w.dir, "hosts/d/usr/local/bin/tool"), 0o755)
+	w.has(w.run(1, "--host", "d", "o/tool"), "/usr/local/bin/tool is a directory")
+
+	// This machine, without sudo.
+	w.has(w.run(0, "--user", "--arch", "amd64", "--stdlib", "gnu", "o/tool"), "installed 2.0.0 (tar)")
+	if fi, err := os.Stat(filepath.Join(w.dir, ".local/bin/tool")); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("user install: %v %v", fi, err)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	w := newWorld(t)
+	for _, args := range [][]string{
+		{}, {"--nope", "a/b"}, {"--host", "", "a/b"}, {"--host"}, {"-d", "-r", "a/b"}, {"--user", "--host", "h", "a/b"},
+		{"--arch", "vax", "a/b"}, {"--dest", "bin", "a/b"}, {"-c", "/nonexistent", "a/b"}, {"a//b"},
+	} {
+		w.run(2, args...)
+	}
+	w.has(w.run(0, "--help"), "usage: repo-package")
+	w.has(w.run(0, "--version"), "repo-package "+version)
+	if o, err := parse([]string{"a/b", "--host", "h1,h2", "--host", "h2,h3", "--package", "c/d", "-d"}); err != nil ||
+		o.hosts.String() != "h1,h2,h3" || o.packages.String() != "a/b,c/d" || o.kind != "deb" {
+		t.Errorf("%+v %v", o, err)
+	}
+}

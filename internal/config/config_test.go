@@ -1,0 +1,89 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, s string) (*Config, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "c.toml")
+	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p, true)
+}
+
+func TestResolve(t *testing.T) {
+	c, err := load(t, `
+[package.neovim]
+bin = "nvim"
+[package.shfmt]
+repo = "mvdan/sh"
+bin = "shfmt"
+[package.vmagent]
+repo = "VictoriaMetrics/VictoriaMetrics"
+[package.vmauth]
+repo = "VictoriaMetrics/VictoriaMetrics"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for arg, want := range map[string]string{
+		"neovim":                                 "github.com neovim/neovim nvim",
+		"neovim/neovim":                          "github.com neovim/neovim nvim",
+		"mvdan/sh":                               "github.com mvdan/sh shfmt",
+		"vmagent":                                "github.com VictoriaMetrics/VictoriaMetrics VictoriaMetrics",
+		"github.com/twpayne/chezmoi":             "github.com twpayne/chezmoi chezmoi",
+		"https://github.com/twpayne/chezmoi/":    "github.com twpayne/chezmoi chezmoi",
+		"https://github.com/twpayne/chezmoi.git": "github.com twpayne/chezmoi chezmoi",
+		"codeberg.org/a/b":                       "codeberg.org a/b b",
+	} {
+		g, err := c.Resolve(arg)
+		if got := g.Forge + " " + g.Slug() + " " + g.Bin; err != nil || got != want {
+			t.Errorf("%s: got %q, %v; want %q", arg, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "a//b", "github.com/a", "a/b/c/d", "a/b c", "../x", "a/-x", "a/$(id)"} {
+		if g, err := c.Resolve(bad); err == nil {
+			t.Errorf("%q accepted as %+v", bad, g)
+		}
+	}
+	if _, err := c.Resolve("VictoriaMetrics/VictoriaMetrics"); err == nil || !strings.Contains(err.Error(), "vmagent, vmauth") {
+		t.Errorf("shared repo: %v", err)
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	for _, s := range []string{
+		"[package.a]\nregx = 'x'", "[package.a]\ntype = 'msi'", "[package.a]\nregex = '('",
+		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[host.h]\narch = 'vax'", "nonsense",
+	} {
+		if _, err := load(t, s); err == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "none")
+	if _, err := Load(missing, false); err != nil {
+		t.Errorf("optional missing file: %v", err)
+	}
+	if _, err := Load(missing, true); err == nil {
+		t.Error("required missing file accepted")
+	}
+}
+
+func TestExampleLoads(t *testing.T) {
+	c, err := Load("../../config.example.toml", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Package) != 17 {
+		t.Errorf("got %d packages, want 17", len(c.Package))
+	}
+	g, err := c.Resolve("vlogscli")
+	if err != nil || g.Slug() != "VictoriaMetrics/VictoriaLogs" || g.Bin != "vlogscli-prod" {
+		t.Errorf("%+v %v", g, err)
+	}
+}

@@ -1,0 +1,13 @@
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-arm64.appimage
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-arm64.appimage.zsync
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-arm64.tar.gz
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.appimage
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.appimage.zsync
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-linux-x86_64.tar.gz
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-arm64.tar.gz
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-x86_64.tar.gz
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-wasm-emscripten.zip
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win-arm64.msi
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win-arm64.zip
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win64.msi
+https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-win64.zip
