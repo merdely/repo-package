@@ -27,7 +27,11 @@ others still go ahead, and the exit status is 1.
 
 ## Build
 
-    go build -o repo-package .
+    make
+    sudo make install      # into /usr/local/bin; or: make install PREFIX=~/.local
+
+`make check` runs the tests. `make dist` puts archives for amd64 and arm64, with
+checksums, in `dist/`, ready to attach to a release. Building needs Go 1.23 or newer.
 
 ## Options
 
