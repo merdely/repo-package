@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -90,5 +91,44 @@ func TestDownload(t *testing.T) {
 func TestNewUnsupported(t *testing.T) {
 	if _, err := New("codeberg.org"); err == nil || !strings.Contains(err.Error(), "not supported yet") {
 		t.Error(err)
+	}
+}
+
+func TestNetworkTroubleIsRetried(t *testing.T) {
+	oldT, oldD := Client.Transport, retryDelay
+	t.Cleanup(func() { Client.Transport, retryDelay = oldT, oldD })
+	retryDelay = 0
+	calls, failures, status := 0, 0, 200
+	Client.Transport = transport(func(r *http.Request) (*http.Response, error) {
+		if calls++; calls <= failures {
+			return nil, &net.DNSError{Err: "i/o timeout", Name: r.URL.Host, IsTimeout: true}
+		}
+		w := httptest.NewRecorder()
+		w.WriteHeader(status)
+		fmt.Fprint(w, `{"tag_name":"v1"}`)
+		return w.Result(), nil
+	})
+	ctx, a := context.Background(), Asset{Name: "f.deb", URL: "https://dl.test/f?sig=SECRET"}
+	try := func(fail, code int) (int, error) {
+		calls, failures, status = 0, fail, code
+		_, err := Download(ctx, a, t.TempDir())
+		return calls, err
+	}
+	if n, err := try(2, 200); err != nil || n != 3 {
+		t.Errorf("two failures: %d calls, %v", n, err)
+	}
+	n, err := try(99, 200)
+	if err == nil || n != 4 || strings.Contains(err.Error(), "SECRET") || !strings.Contains(err.Error(), "this machine could not reach dl.test") {
+		t.Errorf("lasting failure: %d calls, %v", n, err)
+	}
+	if n, err := try(0, 503); err == nil || n != 4 {
+		t.Errorf("server trouble: %d calls, %v", n, err)
+	}
+	if n, err := try(0, 404); err == nil || n != 1 {
+		t.Errorf("a definite answer must not be retried: %d calls, %v", n, err)
+	}
+	calls, failures, status = 0, 2, 200
+	if r, err := (&GitHub{BaseURL: "https://api.test"}).Release(ctx, "o", "r", ""); err != nil || r.Tag != "v1" {
+		t.Errorf("API: %+v %v", r, err)
 	}
 }

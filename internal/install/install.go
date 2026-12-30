@@ -249,7 +249,8 @@ func (j *job) pkg() (string, error) {
 		} else if j.Force && ok && order > 0 {
 			verb = "downgrade"
 		}
-		script = "dnf " + verb + " -y " + q
+		// The host may have no internet: do not fail over unreachable repos.
+		script = "dnf " + verb + " -y '--setopt=*.skip_if_unavailable=1' " + q
 	case match.Pacman:
 		script = "pacman -U --noconfirm " + q
 	}

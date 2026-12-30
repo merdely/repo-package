@@ -13,7 +13,9 @@ others over ssh. Each host gets the file that suits it:
 | anything else, or no such package in the release | a binary from a tarball, zip, plain executable or AppImage, in `/usr/local/bin` |
 
 Hosts that already have the latest version are skipped without downloading anything.
-Downloads are checked against the checksum GitHub publishes. If one host fails, the
+Files are downloaded once to this machine and copied over ssh, so the hosts need no
+internet access. (If a package needs other packages, the host must be able to get those
+from its own repositories.) Downloads are checked against the checksum GitHub publishes. If one host fails, the
 others still go ahead, and the exit status is 1.
 
 ## Requirements
