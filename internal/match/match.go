@@ -49,7 +49,7 @@ func ParseKind(s string) (Kind, error) {
 
 // Platform describes the target machine. Arch and Libc hold canonical names.
 type Platform struct {
-	OS   string // "linux"
+	OS   string // "linux", "darwin", "freebsd" or "openbsd"
 	Arch string // "amd64" or "arm64"
 	Libc string // "gnu" or "musl"
 }
@@ -57,6 +57,38 @@ type Platform struct {
 var archNames = map[string]string{
 	"amd64": "amd64|x86_64|x64",
 	"arm64": "arm64|aarch64",
+}
+
+// osNames lists the words release files use for each system.
+var osNames = map[string][]string{
+	"linux":   {"linux"},
+	"darwin":  {"darwin", "macos"},
+	"freebsd": {"freebsd"},
+	"openbsd": {"openbsd"},
+	"netbsd":  {"netbsd"},
+	"windows": {"windows"},
+	"solaris": {"solaris", "illumos"},
+	"android": {"android"},
+}
+
+// namesOS reports whether a lower-case file name mentions the system.
+func namesOS(file, os string) bool {
+	for _, w := range osNames[os] {
+		if strings.Contains(file, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesOtherOS reports whether a lower-case file name mentions another system.
+func namesOtherOS(file, os string) bool {
+	for other := range osNames {
+		if other != os && namesOS(file, other) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseArch converts any usual architecture name to its canonical one.
@@ -87,9 +119,13 @@ func Expand(pattern string, p Platform) string {
 	if p.Libc != "musl" {
 		libc = "(glibc|gnu)"
 	}
+	system := regexp.QuoteMeta(p.OS)
+	if w := osNames[p.OS]; len(w) > 1 {
+		system = "(" + strings.Join(w, "|") + ")"
+	}
 	return strings.NewReplacer(
 		"{ARCH}", "("+archNames[p.Arch]+")",
-		"{SYSTEM}", regexp.QuoteMeta(p.OS),
+		"{SYSTEM}", system,
 		"{STDLIB}", libc,
 	).Replace(pattern)
 }
@@ -124,7 +160,6 @@ func wordRE(alternatives string) *regexp.Regexp {
 
 var (
 	anyArch = wordRE(`amd64|x86_64|x64|arm64|aarch64`)
-	otherOS = regexp.MustCompile(`darwin|macos|windows|freebsd|openbsd|netbsd|solaris|illumos|android`)
 	muslRE  = wordRE(`musl`)
 	gnuRE   = wordRE(`gnu|glibc`)
 	notFile = regexp.MustCompile(`checksum|sha(1|256|512)|md5|sbom`)
@@ -235,14 +270,14 @@ func Choose(files []File, q Query) (File, Kind, error) {
 		// package is never used because the real one lacks this architecture.
 		c := prefer(byKind[k], func(n string) bool { return matchesName(n, q.Names) })
 		c = filter(c, func(n string) bool {
-			if !arch.MatchString(n) || otherOS.MatchString(n) {
+			if !arch.MatchString(n) || namesOtherOS(n, q.Platform.OS) {
 				return false
 			}
 			if k.IsPackage() {
 				return true
 			}
 			// A glibc binary does not run on a musl machine.
-			return strings.Contains(n, q.Platform.OS) &&
+			return namesOS(n, q.Platform.OS) &&
 				!(q.Platform.Libc == "musl" && gnuRE.MatchString(n))
 		})
 		if len(c) > 0 {

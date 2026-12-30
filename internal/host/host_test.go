@@ -44,6 +44,9 @@ func TestRealSSH(t *testing.T) {
 	_ = os.Mkdir(filepath.Join(d, "bin"), 0o755)
 	write(t, d+"/sshd_config", "HostKey "+d+"/hostkey\nAuthorizedKeysFile "+d+"/key.pub\nStrictModes no\nPidFile none\n"+
 		"SetEnv PATH="+d+"/bin:/usr/bin:/bin\n")
+	if o, err := exec.Command(sshd, "-t", "-f", d+"/sshd_config").CombinedOutput(); err != nil {
+		t.Skipf("sshd cannot run here: %s", o)
+	}
 	client := func(key string) {
 		cfg := write(t, d+"/ssh_config", "Host *\nIdentityFile "+d+"/"+key+"\nIdentitiesOnly yes\nIdentityAgent none\n"+
 			"StrictHostKeyChecking no\nUserKnownHostsFile /dev/null\nLogLevel ERROR\nProxyCommand "+sshd+" -i -f "+d+"/sshd_config\n")
@@ -105,6 +108,19 @@ func TestRealSSH(t *testing.T) {
 	client("otherkey")
 	if _, err := Open(ctx, "testhost", d, true); err == nil || !strings.Contains(err.Error(), "Permission denied") {
 		t.Errorf("wrong key: %v", err)
+	}
+}
+
+func TestRootTool(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("PATH", d)
+	write(t, d+"/doas", "")
+	if got := rootTool(); got != "doas" {
+		t.Errorf("only doas: %s", got)
+	}
+	write(t, d+"/sudo", "")
+	if got := rootTool(); got != "sudo" {
+		t.Errorf("both: %s", got)
 	}
 }
 

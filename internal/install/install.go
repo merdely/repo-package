@@ -315,6 +315,10 @@ func (j *job) postUpgrade(info host.Info) error {
 		// su does not always set.
 		cmd = `d=/run/user/$(id -u); [ -z "$XDG_RUNTIME_DIR" ] && [ -d "$d" ] && export XDG_RUNTIME_DIR="$d"` + "\n" + cmd
 		line = "su -s /bin/sh - " + host.Quote(u) + " -c " + host.Quote(cmd)
+		if info.Platform.OS != "linux" {
+			// Elsewhere su has no such -s, so the user's own shell starts sh.
+			line = "su - " + host.Quote(u) + " -c " + host.Quote("sh -c "+host.Quote(cmd))
+		}
 	}
 	ctx, cancel := context.WithTimeout(j.ctx, postUpgradeLimit)
 	defer cancel()

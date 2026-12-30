@@ -115,7 +115,7 @@ func (h *Host) run(ctx context.Context, script string, root bool, stdin io.Reade
 			"-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
 			"-o", "ConnectTimeout=10", "-T", "--", h.target, "sh -c "+Quote(script))
 	case root && os.Geteuid() != 0:
-		cmd = exec.CommandContext(ctx, "sudo", "sh", "-c", script)
+		cmd = exec.CommandContext(ctx, rootTool(), "sh", "-c", script)
 	default:
 		cmd = exec.CommandContext(ctx, "sh", "-c", script)
 	}
@@ -132,6 +132,16 @@ func (h *Host) run(ctx context.Context, script string, root bool, stdin io.Reade
 		return out.String(), commandError(err, errOut.String())
 	}
 	return out.String(), nil
+}
+
+// rootTool is the program that gives root rights here: OpenBSD has doas.
+func rootTool() string {
+	if _, err := exec.LookPath("sudo"); err != nil {
+		if _, err := exec.LookPath("doas"); err == nil {
+			return "doas"
+		}
+	}
+	return "sudo"
 }
 
 // commandError prefers what the command said over its exit code.

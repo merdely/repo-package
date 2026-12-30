@@ -33,6 +33,9 @@ var (
 	amd  = Platform{"linux", "amd64", "gnu"}
 	arm  = Platform{"linux", "arm64", "gnu"}
 	musl = Platform{"linux", "amd64", "musl"}
+	mac  = Platform{"darwin", "arm64", "gnu"}
+	fbsd = Platform{"freebsd", "amd64", "gnu"}
+	obsd = Platform{"openbsd", "amd64", "gnu"}
 )
 
 func native(k Kind) []Kind { return append([]Kind{k}, BinaryKinds...) }
@@ -55,6 +58,12 @@ func TestChooseRealReleases(t *testing.T) {
 		{"vector rpm", "vector", "vector", arm, native(RPM), "", "vector-0.64.0-1.aarch64.rpm"},
 		{"netbird not ui", "netbird", "netbird", amd, native(Deb), "", "netbird_0.86.1_linux_amd64.deb"},
 		{"package named differently", "cli", "cli", amd, native(Deb), "", "gh_2.108.0_linux_amd64.deb"},
+		{"macOS", "chezmoi", "chezmoi", mac, BinaryKinds, "", "chezmoi_2.75.1_darwin_arm64.tar.gz"},
+		{"FreeBSD", "chezmoi", "chezmoi", fbsd, BinaryKinds, "", "chezmoi_2.75.1_freebsd_amd64.tar.gz"},
+		{"OpenBSD", "chezmoi", "chezmoi", obsd, BinaryKinds, "", "chezmoi_2.75.1_openbsd_amd64.tar.gz"},
+		{"file says macos", "neovim", "neovim", mac, BinaryKinds, "", "nvim-macos-arm64.tar.gz"},
+		{"file says macOS, zip", "cli", "cli", mac, BinaryKinds, "", "gh_2.108.0_macOS_arm64.zip"},
+		{"regex on macOS", "neovim", "neovim", mac, BinaryKinds, `/nvim-{SYSTEM}-{ARCH}\.tar\.gz$`, "nvim-macos-arm64.tar.gz"},
 		{"no pacman falls back", "cli", "cli", amd, native(Pacman), "", "gh_2.108.0_linux_amd64.tar.gz"},
 		{"client not server", "atuin", "atuin", amd, native(Deb), "", "atuin-x86_64-unknown-linux-gnu.tar.gz"},
 		{"capitalised OS", "lazydocker", "lazydocker", amd, native(Deb), "", "lazydocker_0.25.2_Linux_x86_64.tar.gz"},

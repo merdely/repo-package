@@ -22,8 +22,9 @@ others still go ahead, and the exit status is 1.
 
 - Your ssh key must let you in as `root@HOST`, or as yourself with `--user`. Nothing
   extra is installed on the hosts.
-- Without `--host` it installs on this machine, using `sudo` when needed.
-- Hosts must be Linux on amd64 or arm64.
+- Without `--host` it installs on this machine, using `sudo` (or `doas`) when needed.
+- Hosts can run Linux, macOS, FreeBSD or OpenBSD on amd64 or arm64. Packages are for
+  Linux only; the others get a binary.
 
 ## Build
 

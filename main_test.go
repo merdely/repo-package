@@ -35,9 +35,10 @@ export R="$W/hosts/${prev#*@}" HOME="$W/hosts/${prev#*@}/home"
 script=$(printf '%s\n' "$last" | sed "s#/etc/os-release#$R/os-release#g; s#/usr/local/#$R/usr/local/#g")
 PATH="$R/bin:$W/remote:$PATH" exec sh -c "$script"`,
 	"remote/id": `cat "$R/uid" 2>/dev/null || echo 0`,
-	"remote/su": `echo "su $1 $2 $3 $4" >>"$R/calls"; [ "$4" = nobody2 ] && { echo "su: user nobody2 does not exist" >&2; exit 1; }
+	"remote/su": `echo "su $1 $2 $3 $4" >>"$R/calls"; [ "$1" = - ] && { AS=$2 exec sh -c "$4"; }
+[ "$4" = nobody2 ] && { echo "su: user nobody2 does not exist" >&2; exit 1; }
 AS=$4 exec sh -c "$6"`,
-	"remote/uname": `[ "$1" = -s ] && echo Linux || cat "$R/arch"`,
+	"remote/uname": `[ "$1" = -s ] && { cat "$R/os" 2>/dev/null || echo Linux; } || cat "$R/arch"`,
 	"remote/ldd":   `cat "$R/ldd" 2>/dev/null || echo "ldd (GNU libc) 2.41"`,
 	"deb/dpkg":     `cat "$R/dpkgarch"`,
 	"deb/dpkg-query": `for n; do :; done
@@ -353,6 +354,25 @@ post_upgrade_user = "nobody2"
 	w.has(w.run(0, "--user", "--host", "a", "tool"), "updated 1.0.0 -> 2.0.0", "note: ran")
 	if w.read("hosts/a/calls") != "" {
 		t.Error("--user used su")
+	}
+}
+
+func TestOtherSystems(t *testing.T) {
+	w := newWorld(t)
+	w.write(".config/repo-package/config.toml", "[package.tool]\nrepo = \"o/tool\"\npost_upgrade = 'echo \"$AS\" >>\"$R/hook\"'\npost_upgrade_user = \"mike\"\n")
+	for _, c := range [][3]string{{"mac", "Darwin", "arm64"}, {"fbsd", "FreeBSD", "amd64"}, {"obsd", "OpenBSD", "amd64"}} {
+		name := "tool_2.0.0_" + strings.ToLower(c[1]) + "_" + c[2] + ".tar.gz"
+		w.asset(name, targz("tool", "#!/bin/sh\necho tool "+name+" 2.0.0\n"))
+		w.host(c[0], "", "", "", c[2], "")
+		w.write("hosts/"+c[0]+"/os", c[1])
+		w.write("hosts/"+c[0]+"/usr/local/bin/tool", "#!/bin/sh\necho tool 1.0.0\n")
+		w.has(w.run(0, "--host", c[0], "tool"), "updated 1.0.0 -> 2.0.0 (tar) in /usr/local/bin")
+		if got := w.read("hosts/" + c[0] + "/usr/local/bin/tool"); !strings.Contains(got, name) {
+			t.Errorf("%s got the wrong file: %s", c[0], got)
+		}
+		if got := w.read("hosts/" + c[0] + "/hook"); got != "mike\n" {
+			t.Errorf("%s: post_upgrade: %q", c[0], got)
+		}
 	}
 }
 
