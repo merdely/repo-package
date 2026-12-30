@@ -151,9 +151,10 @@ I will convert the repo's `software.conf` to an example. Entries with a tar or z
 
 ## Forges
 
-First version: GitHub, behind a small interface (find release, list files). Next:
-Gitea/Forgejo/Codeberg as one implementation, then GitLab. Until then those addresses give
-a clear "not supported yet" error.
+GitHub, and Gitea/Forgejo/Codeberg through the same client, since they share GitHub's
+release format. Any unknown site is taken to be Gitea or Forgejo, so self-hosted ones need
+no configuration. `GITHUB_TOKEN` is never sent to them. GitLab comes later and gives a
+clear "not supported yet" error until then.
 
 ## Code and tests
 

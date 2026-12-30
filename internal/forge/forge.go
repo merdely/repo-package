@@ -34,12 +34,17 @@ type Forge interface {
 	Release(ctx context.Context, owner, repo, search string) (Release, error)
 }
 
-// New returns the client for a forge host name.
+// New returns the client for a site. Any site that is not a known other kind is
+// taken to run Gitea or Forgejo, as Codeberg and most self-hosted ones do.
 func New(host string) (Forge, error) {
-	if host == "github.com" {
-		return &GitHub{BaseURL: "https://api.github.com", Token: os.Getenv("GITHUB_TOKEN")}, nil
+	switch host {
+	case "github.com":
+		return &API{Site: "GitHub", BaseURL: "https://api.github.com", ListQuery: "per_page=100",
+			Token: os.Getenv("GITHUB_TOKEN")}, nil
+	case "gitlab.com", "bitbucket.org":
+		return nil, fmt.Errorf("%s is not supported yet (GitHub, Codeberg, Gitea and Forgejo are)", host)
 	}
-	return nil, fmt.Errorf("%s is not supported yet (only github.com)", host)
+	return &API{Site: host, BaseURL: "https://" + host + "/api/v1", ListQuery: "limit=50"}, nil
 }
 
 // Client makes all requests. Tests replace its transport.
@@ -102,9 +107,12 @@ func statusError(resp *http.Response, format string, a ...any) error {
 	return err
 }
 
-// GitHub is the GitHub releases API.
-type GitHub struct {
-	BaseURL, Token string
+// API is the releases API of GitHub, which Gitea and Forgejo share.
+type API struct {
+	Site      string // name for messages
+	BaseURL   string
+	ListQuery string // asks for as many releases as the site allows
+	Token     string // optional; sent to BaseURL only
 }
 
 type ghRelease struct {
@@ -119,7 +127,7 @@ type ghRelease struct {
 }
 
 // Release returns the latest release, or the newest one whose tag matches search.
-func (g *GitHub) Release(ctx context.Context, owner, repo, search string) (Release, error) {
+func (g *API) Release(ctx context.Context, owner, repo, search string) (Release, error) {
 	base := g.BaseURL + "/repos/" + owner + "/" + repo + "/releases"
 	if search == "" {
 		var r ghRelease
@@ -133,7 +141,7 @@ func (g *GitHub) Release(ctx context.Context, owner, repo, search string) (Relea
 		return Release{}, fmt.Errorf("bad release_search: %w", err)
 	}
 	var all []ghRelease
-	if err := g.get(ctx, base+"?per_page=100", &all); err != nil {
+	if err := g.get(ctx, base+"?"+g.ListQuery, &all); err != nil {
 		return Release{}, err
 	}
 	for _, r := range all {
@@ -156,18 +164,18 @@ func (r ghRelease) convert() Release {
 	return out
 }
 
-func (g *GitHub) get(ctx context.Context, url string, into any) error {
+func (g *API) get(ctx context.Context, url string, into any) error {
 	return retry(ctx, func() error { return g.getOnce(ctx, url, into) })
 }
 
-func (g *GitHub) getOnce(ctx context.Context, url string, into any) error {
+func (g *API) getOnce(ctx context.Context, url string, into any) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "repo-package")
 	if g.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.Token)
@@ -179,14 +187,14 @@ func (g *GitHub) getOnce(ctx context.Context, url string, into any) error {
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return errors.New("no such repo, or it has no releases")
+		return fmt.Errorf("%s has no such repo, or it has no releases", g.Site)
 	case resp.Header.Get("X-RateLimit-Remaining") == "0" && resp.StatusCode/100 == 4:
 		return errors.New("GitHub API rate limit reached; set GITHUB_TOKEN or try later")
 	case resp.StatusCode != http.StatusOK:
-		return statusError(resp, "GitHub API answered %s", resp.Status)
+		return statusError(resp, "%s answered %s", g.Site, resp.Status)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
-		return fmt.Errorf("unreadable GitHub API answer: %w", err)
+		return fmt.Errorf("unreadable answer from %s (is it a Gitea or Forgejo site?): %w", g.Site, err)
 	}
 	return nil
 }

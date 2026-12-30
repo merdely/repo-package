@@ -39,6 +39,7 @@ repo = "VictoriaMetrics/VictoriaMetrics"
 		"github.com/twpayne/chezmoi":             "github.com twpayne/chezmoi chezmoi",
 		"https://github.com/twpayne/chezmoi/":    "github.com twpayne/chezmoi chezmoi",
 		"https://github.com/twpayne/chezmoi.git": "github.com twpayne/chezmoi chezmoi",
+		"git.example.com:3000/a/b":               "git.example.com:3000 a/b b",
 		"codeberg.org/a/b":                       "codeberg.org a/b b",
 	} {
 		g, err := c.Resolve(arg)
@@ -46,7 +47,7 @@ repo = "VictoriaMetrics/VictoriaMetrics"
 			t.Errorf("%s: got %q, %v; want %q", arg, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "a//b", "github.com/a", "a/b/c/d", "a/b c", "../x", "a/-x", "a/$(id)"} {
+	for _, bad := range []string{"", "a//b", "github.com/a", "a/b/c/d", "a:1/b", "h:x/a/b", "a/b c", "../x", "a/-x", "a/$(id)"} {
 		if g, err := c.Resolve(bad); err == nil {
 			t.Errorf("%q accepted as %+v", bad, g)
 		}

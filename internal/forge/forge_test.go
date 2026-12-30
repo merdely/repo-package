@@ -43,7 +43,7 @@ func TestRelease(t *testing.T) {
 			w.WriteHeader(404)
 		}
 	}))
-	g := &GitHub{BaseURL: "http://forge.test", Token: "tok"}
+	g := &API{BaseURL: "http://forge.test", Token: "tok"}
 	ctx := context.Background()
 	r, err := g.Release(ctx, "o", "r", "")
 	if err != nil || r.Tag != "v2" || r.Assets[0].SHA256 != "ab" || r.Assets[1].SHA256 != "" || auth != "Bearer tok" {
@@ -88,8 +88,42 @@ func TestDownload(t *testing.T) {
 	}
 }
 
-func TestNewUnsupported(t *testing.T) {
-	if _, err := New("codeberg.org"); err == nil || !strings.Contains(err.Error(), "not supported yet") {
+func TestSites(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "secret")
+	var asked []string
+	serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.String()+" "+r.Header.Get("Authorization"))
+		if strings.Contains(r.URL.Path, "/html/") {
+			fmt.Fprint(w, "<html>")
+			return
+		}
+		one := `{"tag_name":"v1.2","draft":false,"prerelease":false,"assets":[{"id":1,"name":"a.deb","size":3,"browser_download_url":"https://codeberg.org/o/r/releases/download/v1.2/a.deb"}]}`
+		if !strings.HasSuffix(r.URL.Path, "/latest") {
+			one = "[" + one + "]"
+		}
+		fmt.Fprint(w, one)
+	}))
+	for _, c := range []struct{ host, search, want string }{
+		{"github.com", "", "https://api.github.com/repos/o/r/releases/latest Bearer secret"},
+		{"github.com", "v1.*", "https://api.github.com/repos/o/r/releases?per_page=100 Bearer secret"},
+		{"codeberg.org", "", "https://codeberg.org/api/v1/repos/o/r/releases/latest "},
+		{"git.example.com:3000", "v1.*", "https://git.example.com:3000/api/v1/repos/o/r/releases?limit=50 "},
+	} {
+		asked = nil
+		f, err := New(c.host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := f.Release(context.Background(), "o", "r", c.search)
+		if err != nil || r.Tag != "v1.2" || r.Assets[0].Name != "a.deb" || len(asked) != 1 || asked[0] != c.want {
+			t.Errorf("%s: %+v %v, asked %q", c.host, r, err, asked)
+		}
+	}
+	f, _ := New("blog.example.com")
+	if _, err := f.Release(context.Background(), "html", "r", ""); err == nil || !strings.Contains(err.Error(), "is it a Gitea") {
+		t.Errorf("not a forge: %v", err)
+	}
+	if _, err := New("gitlab.com"); err == nil || !strings.Contains(err.Error(), "not supported yet") {
 		t.Error(err)
 	}
 }
@@ -128,7 +162,7 @@ func TestNetworkTroubleIsRetried(t *testing.T) {
 		t.Errorf("a definite answer must not be retried: %d calls, %v", n, err)
 	}
 	calls, failures, status = 0, 2, 200
-	if r, err := (&GitHub{BaseURL: "https://api.test"}).Release(ctx, "o", "r", ""); err != nil || r.Tag != "v1" {
+	if r, err := (&API{BaseURL: "https://api.test"}).Release(ctx, "o", "r", ""); err != nil || r.Tag != "v1" {
 		t.Errorf("API: %+v %v", r, err)
 	}
 }

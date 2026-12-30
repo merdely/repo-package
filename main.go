@@ -25,7 +25,8 @@ const usage = `usage: repo-package [options] [--host HOST[,HOST...]] REPO...
 
 Installs the latest release of REPO: the host's own package type (deb, rpm or
 pacman) when the release has one, otherwise a binary. REPO is github.com/owner/repo,
-owner/repo or a name from the config.
+owner/repo (GitHub) or a name from the config. Codeberg and any Gitea or Forgejo
+site work too: codeberg.org/owner/repo, git.example.com/owner/repo.
 
   --host HOSTS       install on these hosts as root over ssh; repeatable
                      (default: this machine, using sudo)

@@ -15,7 +15,7 @@ others over ssh. Each host gets the file that suits it:
 Hosts that already have the latest version are skipped without downloading anything.
 Files are downloaded once to this machine and copied over ssh, so the hosts need no
 internet access. (If a package needs other packages, the host must be able to get those
-from its own repositories.) Downloads are checked against the checksum GitHub publishes. If one host fails, the
+from its own repositories.) Downloads are checked against the checksum the site publishes; if it has none, you get a note. If one host fails, the
 others still go ahead, and the exit status is 1.
 
 ## Requirements
@@ -55,7 +55,11 @@ that are installed again on every run.
 
 ## Supported sites
 
-GitHub. Planned: Gitea, Forgejo and Codeberg, then GitLab.
+- GitHub: `owner/repo` or `github.com/owner/repo`
+- Codeberg: `codeberg.org/owner/repo`
+- Any Gitea or Forgejo site over https: `git.example.com/owner/repo`, with `:PORT` if needed
+
+Public repos only. Planned: GitLab.
 
 ## The old script
 

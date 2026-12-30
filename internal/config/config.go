@@ -112,13 +112,19 @@ func entryRepo(name string, e Package) string {
 	return name
 }
 
-var partRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+var (
+	partRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	portRE = regexp.MustCompile(`:[0-9]+$`)
+)
 
 // splitRepo understands NAME, OWNER/NAME, HOST/OWNER/NAME and https:// URLs.
 func splitRepo(s string) (forge, owner, name string, err error) {
 	r := strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
 	parts := strings.Split(strings.TrimSuffix(strings.TrimSuffix(r, "/"), ".git"), "/")
-	for _, p := range parts {
+	for i, p := range parts {
+		if i == 0 && len(parts) == 3 {
+			p = portRE.ReplaceAllString(p, "") // git.example.com:3000
+		}
 		if !partRE.MatchString(p) {
 			return "", "", "", fmt.Errorf("cannot understand repo %q (use github.com/owner/repo or owner/repo)", s)
 		}

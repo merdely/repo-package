@@ -1,7 +1,7 @@
 # Example configuration. Copy to ~/.config/repo-package/config.toml.
 #
 # [package.NAME]   NAME is what you type; it may stand for any repo
-# repo           = "owner/repo"  default: NAME/NAME on GitHub
+# repo           = "owner/repo"  default: NAME/NAME on GitHub; or "codeberg.org/owner/repo"
 # bin            = "file"        installed file name (default: the repo name)
 # srcbin         = "regex"       name of the binary inside an archive (default: bin)
 # pkgname        = "name"        name the package manager uses (default: the repo name)
