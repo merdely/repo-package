@@ -3,7 +3,7 @@
 Install programs from the releases page of a git repo, on this machine or on many
 others over ssh. Each host gets the file that suits it:
 
-    repo-package --host host1,host2 --host host3 --package github.com/twpayne/chezmoi
+    repo-package --host host1,host2 --host host3 github.com/twpayne/chezmoi
 
 | Host | Gets |
 |---|---|
@@ -18,7 +18,8 @@ others still go ahead, and the exit status is 1.
 
 ## Requirements
 
-- Your ssh key must let you in as `root@HOST`. Nothing is installed on the hosts.
+- Your ssh key must let you in as `root@HOST`, or as yourself with `--user`. Nothing
+  extra is installed on the hosts.
 - Without `--host` it installs on this machine, using `sudo` when needed.
 - Hosts must be Linux on amd64 or arm64.
 
@@ -35,7 +36,7 @@ others still go ahead, and the exit status is 1.
 | `--test` | show what would happen, change nothing |
 | `--force` | install even when up to date; also replaces a newer version |
 | `-d` `-r` `-p` `-t` `-z` `-x` `-a` | use only a deb, rpm, pacman package, tarball, zip, executable or AppImage |
-| `--user` | this machine only: binary in `~/.local/bin`, no sudo |
+| `--user` | no root: log in as your usual ssh user (or `USER@HOST`) and put a binary in that user's `~/.local/bin` |
 
 Set `GITHUB_TOKEN` if you reach GitHub's limit of 60 requests an hour. Each package
 takes one request per run, however many hosts there are.

@@ -8,7 +8,7 @@ Some tools (chezmoi on Debian, for example) aren't in the distro's repositories 
 publish packages or binaries on their git repo's releases page. One command should
 install or update such a tool on many machines running different distros:
 
-    repo-package --host host1,host2 --host host5,host6 --package github.com/owner/repo
+    repo-package --host host1,host2 --host host5,host6 github.com/owner/repo
 
 ## Goals
 
@@ -35,18 +35,18 @@ You chose Go. Using the system `ssh` is **[call]**.
 
 ## Command line
 
-    repo-package [options] [--package REPO]... [REPO]...
+    repo-package [options] REPO...
 
 | Option | Meaning |
 |---|---|
 | `--host A,B` | Target hosts; repeatable, comma-separated. Default: this machine |
-| `--package REPO` | `github.com/owner/repo`, `owner/repo` (GitHub), or a config alias; repeatable. Bare arguments work too |
+| `REPO` | `github.com/owner/repo`, `owner/repo` (GitHub), or a config alias; one or more, required |
 | `--force` | Download and reinstall even if current; may downgrade |
 | `--test` | Connect and look, print what would happen, change nothing |
 | `-d -r -p -t -z -x -a` | Force deb, rpm, pacman, tar, zip, executable, appimage |
 | `--arch`, `--stdlib` | Override detection for all hosts in the run |
 | `--dest DIR` | Directory for binaries (default `/usr/local/bin`) |
-| `--user` | This machine only: binary into `~/.local/bin`, no sudo |
+| `--user` | No root: log in as the usual ssh user (or `USER@HOST`), binary into that user's `~/.local/bin` |
 | `-c`, `-v`, `-h` | Config file, verbose, help |
 
 `--upgrade` and `--system` go away: both are now the default behaviour. **[call]**
@@ -55,7 +55,8 @@ No package given is an error.
 ## Hosts
 
 - Connects as `root@HOST`, using your key. `user@HOST` is accepted, but that user must
-  have uid 0 or the host is reported as failed. **[call]**
+  have uid 0 or the host is reported as failed. With `--user`, `root@` is not added and
+  no root is needed.
 - Host names, FQDNs and IP addresses are passed to ssh unchanged.
 - Password login is disabled and there is a 10 second connect timeout, so a host without
   your key fails instead of waiting. Host-key and key-passphrase prompts still work.

@@ -54,7 +54,7 @@ func TestRealSSH(t *testing.T) {
 	t.Setenv("PATH", d+"/bin:"+os.Getenv("PATH"))
 
 	ctx := context.Background()
-	h, err := Open(ctx, me.Username+"@testhost", d)
+	h, err := Open(ctx, me.Username+"@testhost", d, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,15 +92,25 @@ func TestRealSSH(t *testing.T) {
 	if _, err := os.Stat(h.control); err == nil {
 		t.Error("shared connection still open")
 	}
+	// As a user: no root needed, and ssh picks the login name.
+	_ = os.Remove(d + "/bin/id")
+	u, err := Open(ctx, "testhost", d, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, err := u.Probe(ctx, Overrides{Arch: "amd64"}); err != nil || in.Home != me.HomeDir {
+		t.Errorf("user login: %+v %v", in, err)
+	}
+	u.Close()
 	client("otherkey")
-	if _, err := Open(ctx, me.Username+"@testhost", d); err == nil || !strings.Contains(err.Error(), "Permission denied") {
+	if _, err := Open(ctx, "testhost", d, true); err == nil || !strings.Contains(err.Error(), "Permission denied") {
 		t.Errorf("wrong key: %v", err)
 	}
 }
 
 func TestOpenRejectsBadNames(t *testing.T) {
 	for _, n := range []string{"", "-oProxyCommand=x", "a b"} {
-		if _, err := Open(context.Background(), n, t.TempDir()); err == nil {
+		if _, err := Open(context.Background(), n, t.TempDir(), false); err == nil {
 			t.Errorf("accepted %q", n)
 		}
 	}

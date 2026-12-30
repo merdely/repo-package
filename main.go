@@ -21,19 +21,19 @@ import (
 	"repo-package/internal/match"
 )
 
-const usage = `usage: repo-package [options] [--host HOST[,HOST...]] --package REPO
+const usage = `usage: repo-package [options] [--host HOST[,HOST...]] REPO...
 
 Installs the latest release of REPO: the host's own package type (deb, rpm or
-pacman) when the release has one, otherwise a binary.
+pacman) when the release has one, otherwise a binary. REPO is github.com/owner/repo,
+owner/repo or a name from the config.
 
   --host HOSTS       install on these hosts as root over ssh; repeatable
                      (default: this machine, using sudo)
-  --package REPO     github.com/owner/repo, owner/repo or a name from the config;
-                     repeatable, and "--package" itself may be left out
   --force            download and install even when up to date or newer
   --test             print what would happen, change nothing
   --dest DIR         directory for binaries (default /usr/local/bin)
-  --user             this machine only: binary in ~/.local/bin, no sudo
+  --user             no root: log in as your usual ssh user (or USER@HOST) and put
+                     a binary in that user's ~/.local/bin
   --arch ARCH        use amd64 or arm64 instead of detecting it
   --stdlib LIB       use gnu or musl instead of detecting it
   -c, --config FILE  config file (default ~/.config/repo-package/config.toml)
@@ -82,7 +82,6 @@ func parse(args []string) (options, error) {
 	fs.SetOutput(io.Discard)
 	fs.Var(&o.hosts, "host", "")
 	fs.Var(&o.hosts, "hosts", "")
-	fs.Var(&o.packages, "package", "")
 	fs.BoolVar(&o.force, "force", false, "")
 	fs.BoolVar(&o.test, "test", false, "")
 	fs.BoolVar(&o.user, "user", false, "")
@@ -148,13 +147,8 @@ func parse(args []string) (options, error) {
 	if o.dest != "" && !filepath.IsAbs(o.dest) {
 		return o, errors.New("--dest must be an absolute path")
 	}
-	if o.user {
-		if len(o.hosts) != 1 || o.hosts[0] != host.Local {
-			return o, errors.New("--user works on this machine only, not with --host")
-		}
-		if o.kind.IsPackage() {
-			return o, fmt.Errorf("--user cannot install %s packages", o.kind)
-		}
+	if o.user && o.kind.IsPackage() {
+		return o, fmt.Errorf("--user cannot install %s packages", o.kind)
 	}
 	return o, nil
 }
@@ -238,10 +232,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		fmt.Fprintf(stdout, "%s: latest is %s\n", it.target.Slug(), it.rel.Tag)
 	}
 
-	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, BinaryOnly: o.user, Force: o.force, Test: o.test}
-	if o.user && in.Dest == "" {
-		in.Dest = filepath.Join(home, ".local", "bin")
-	}
+	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, User: o.user, Force: o.force, Test: o.test}
 	width := 0
 	for _, h := range o.hosts {
 		width = max(width, len(h))
@@ -254,7 +245,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		var h *host.Host
 		var info host.Info
 		var hostErr error
-		if h, hostErr = host.Open(ctx, name, dir); hostErr == nil {
+		if h, hostErr = host.Open(ctx, name, dir, o.user); hostErr == nil {
 			if o.verbose {
 				h.Verbose = stderr
 			}

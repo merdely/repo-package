@@ -24,7 +24,8 @@ type Host struct {
 	Name    string    // as the user gave it
 	Verbose io.Writer // when set, receives commands' own output
 
-	target  string // user@name; empty for this machine
+	target  string // what ssh connects to; empty for this machine
+	root    bool   // whether root rights are needed there
 	control string // ssh control socket
 }
 
@@ -33,12 +34,13 @@ type Info struct {
 	Distro   string
 	Native   match.Kind // empty when no known package manager was found
 	Platform match.Platform
-	Root     bool
+	Home     string // home directory of the login user
 }
 
-// Open connects to name. dir must be a short private directory for sockets.
-func Open(ctx context.Context, name, dir string) (*Host, error) {
-	h := &Host{Name: name}
+// Open connects to name: as root, or with asUser as whatever user ssh picks.
+// dir must be a short private directory for sockets.
+func Open(ctx context.Context, name, dir string, asUser bool) (*Host, error) {
+	h := &Host{Name: name, root: !asUser}
 	if name == Local {
 		return h, nil
 	}
@@ -46,7 +48,7 @@ func Open(ctx context.Context, name, dir string) (*Host, error) {
 		return nil, fmt.Errorf("bad host name %q", name)
 	}
 	h.target = name
-	if !strings.Contains(name, "@") {
+	if h.root && !strings.Contains(name, "@") {
 		h.target = "root@" + name
 	}
 	sock, err := os.MkdirTemp(dir, "s")
@@ -190,6 +192,7 @@ echo "rp:like=$ID_LIKE"
 echo "rp:os=$(uname -s)"
 echo "rp:arch=$(uname -m)"
 echo "rp:uid=$(id -u)"
+echo "rp:home=$HOME"
 echo "rp:dpkg=$(dpkg --print-architecture 2>/dev/null)"
 for m in apt-get dnf pacman; do command -v $m >/dev/null 2>&1 && echo "rp:has=$m"; done
 if ldd --version 2>&1 | grep -qi musl || ls /lib/ld-musl-* >/dev/null 2>&1 && ! ldd --version 2>&1 | grep -qiE 'glibc|gnu'
@@ -219,13 +222,13 @@ func (h *Host) Probe(ctx context.Context, o Overrides) (Info, error) {
 			v[k] = val
 		}
 	}
-	in := Info{Distro: v["id"], Root: v["uid"] == "0"}
+	in := Info{Distro: v["id"], Home: v["home"]}
 	in.Platform.OS = strings.ToLower(v["os"])
 	if in.Distro == "" {
 		in.Distro = in.Platform.OS
 	}
-	if !h.IsLocal() && !in.Root {
-		return in, fmt.Errorf("%s is not root (uid %s)", h.target, v["uid"])
+	if !h.IsLocal() && h.root && v["uid"] != "0" {
+		return in, fmt.Errorf("%s is not root (uid %s); use --user for an install without root", h.target, v["uid"])
 	}
 	for _, id := range strings.Fields(v["id"] + " " + v["like"]) {
 		switch {

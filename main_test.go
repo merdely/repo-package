@@ -30,10 +30,10 @@ case " $* " in
 esac
 # Root's login shell may not be POSIX, so every command must start its own sh.
 case "$last" in "sh -c '"*) ;; *) echo "command not wrapped in sh" >&2; exit 9;; esac
-export R="$W/hosts/${prev#*@}"
+export R="$W/hosts/${prev#*@}" HOME="$W/hosts/${prev#*@}/home"
 script=$(printf '%s\n' "$last" | sed "s#/etc/os-release#$R/os-release#g; s#/usr/local/#$R/usr/local/#g")
 PATH="$R/bin:$W/remote:$PATH" exec sh -c "$script"`,
-	"remote/id":    `echo 0`,
+	"remote/id":    `cat "$R/uid" 2>/dev/null || echo 0`,
 	"remote/uname": `[ "$1" = -s ] && echo Linux || cat "$R/arch"`,
 	"remote/ldd":   `cat "$R/ldd" 2>/dev/null || echo "ldd (GNU libc) 2.41"`,
 	"deb/dpkg":     `cat "$R/dpkgarch"`,
@@ -176,7 +176,7 @@ func TestMixedHosts(t *testing.T) {
 	w.host("fed", "fedora", "", "rpm", "x86_64", "")
 	w.host("alp", "alpine", "", "", "x86_64", "")
 
-	out := w.run(1, "--host", "deb1,deb2.example.com", "--host", "deb3", "--host", "down,10.0.0.5", "--host", "fed,alp", "--package", "github.com/o/tool")
+	out := w.run(1, "--host", "deb1,deb2.example.com", "--host", "deb3", "--host", "down,10.0.0.5", "--host", "fed,alp", "github.com/o/tool")
 	w.has(out, "deb1 debian amd64 tool installed 2.0.0 (deb)",
 		"deb2.example.com ubuntu amd64 tool updated 1.5.0 -> 2.0.0 (deb)",
 		"deb3 raspbian arm64 tool up to date (2.0.0-1)",
@@ -277,17 +277,37 @@ func TestBinaries(t *testing.T) {
 	}
 }
 
+func TestUserInstallOnRemoteHosts(t *testing.T) {
+	w := newWorld(t)
+	for _, h := range []string{"a", "b"} {
+		w.host(h, "debian", "", "deb", "x86_64", "")
+		w.write("hosts/"+h+"/uid", "1000")
+	}
+	out := w.run(0, "--user", "--host", "a,joe@b", "o/tool")
+	w.has(out, "a debian amd64 tool installed 2.0.0 (tar) in "+w.dir+"/hosts/a/home/.local/bin", "2 ok, 0 failed")
+	for _, h := range []string{"a", "b"} {
+		if !strings.Contains(w.read("hosts/"+h+"/home/.local/bin/tool"), "2.0.0") || w.read("hosts/"+h+"/calls") != "" {
+			t.Errorf("%s: not a plain user install", h)
+		}
+	}
+	if l := w.read("log"); !strings.HasPrefix(l, "a connect") || !strings.Contains(l, "joe@b connect") {
+		t.Errorf("logins:\n%s", l)
+	}
+	w.has(w.run(0, "--user", "--host", "a", "o/tool"), "up to date (2.0.0)")
+	w.has(w.run(1, "--host", "joe@b", "o/tool"), "joe@b is not root (uid 1000); use --user")
+}
+
 func TestUsageErrors(t *testing.T) {
 	w := newWorld(t)
 	for _, args := range [][]string{
-		{}, {"--nope", "a/b"}, {"--host", "", "a/b"}, {"--host"}, {"-d", "-r", "a/b"}, {"--user", "--host", "h", "a/b"},
+		{}, {"--nope", "a/b"}, {"--host", "", "a/b"}, {"--host"}, {"-d", "-r", "a/b"}, {"--user", "-d", "a/b"}, {"--package", "a/b"},
 		{"--arch", "vax", "a/b"}, {"--dest", "bin", "a/b"}, {"-c", "/nonexistent", "a/b"}, {"a//b"},
 	} {
 		w.run(2, args...)
 	}
 	w.has(w.run(0, "--help"), "usage: repo-package")
 	w.has(w.run(0, "--version"), "repo-package "+version)
-	if o, err := parse([]string{"a/b", "--host", "h1,h2", "--host", "h2,h3", "--package", "c/d", "-d"}); err != nil ||
+	if o, err := parse([]string{"a/b", "--host", "h1,h2", "--host", "h2,h3", "c/d", "-d"}); err != nil ||
 		o.hosts.String() != "h1,h2,h3" || o.packages.String() != "a/b,c/d" || o.kind != "deb" {
 		t.Errorf("%+v %v", o, err)
 	}

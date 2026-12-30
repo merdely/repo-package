@@ -20,12 +20,12 @@ const DefaultDest = "/usr/local/bin"
 
 // Installer holds the options of a run and the files downloaded so far.
 type Installer struct {
-	Dir        string     // private local directory
-	Kind       match.Kind // forced kind, or empty
-	Dest       string     // forced directory for binaries, or empty
-	BinaryOnly bool       // never use the package manager
-	Force      bool
-	Test       bool
+	Dir   string     // private local directory
+	Kind  match.Kind // forced kind, or empty
+	Dest  string     // forced directory for binaries, or empty
+	User  bool       // binary in the login user's ~/.local/bin, without root
+	Force bool
+	Test  bool
 
 	files map[string]string // URL to local path
 	n     int
@@ -60,13 +60,13 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	}
 	var kinds []match.Kind
 	switch {
-	case forced.IsPackage() && in.BinaryOnly:
+	case forced.IsPackage() && in.User:
 		return Result{}, fmt.Errorf("%s packages need root and cannot be a user install", forced)
 	case forced.IsPackage() && forced != info.Native:
 		return Result{}, fmt.Errorf("%s cannot install %s packages", info.Distro, forced)
 	case forced != "":
 		kinds = []match.Kind{forced}
-	case info.Native != "" && !in.BinaryOnly:
+	case info.Native != "" && !in.User:
 		kinds = append([]match.Kind{info.Native}, match.BinaryKinds...)
 	default:
 		kinds = match.BinaryKinds
@@ -87,7 +87,7 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	if j.asset.SHA256 == "" {
 		j.note("the release gives no checksum for %s", f.Name)
 	}
-	if forced == "" && t.Regex == "" && !in.BinaryOnly && info.Native != "" && !kind.IsPackage() {
+	if forced == "" && t.Regex == "" && !in.User && info.Native != "" && !kind.IsPackage() {
 		j.note("the release has no %s for this host; using %s", info.Native, f.Name)
 	}
 	var text string
@@ -286,6 +286,12 @@ func (j *job) binary(info host.Info) (string, error) {
 	if j.t.Dest != "" {
 		dest = j.t.Dest
 	}
+	if j.User {
+		if !path.IsAbs(info.Home) {
+			return "", fmt.Errorf("cannot tell the home directory (HOME is %q)", info.Home)
+		}
+		dest = path.Join(info.Home, ".local/bin")
+	}
 	if j.Dest != "" {
 		dest = j.Dest
 	}
@@ -351,7 +357,7 @@ exit 0`)
 	run := j.h.RunRoot
 	if j.h.IsLocal() {
 		// Do not use sudo for a directory the user can write to.
-		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.BinaryOnly {
+		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.User {
 			run = j.h.Run
 		}
 	}
