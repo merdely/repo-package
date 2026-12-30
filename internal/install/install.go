@@ -3,11 +3,13 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"repo-package/internal/config"
 	"repo-package/internal/forge"
@@ -45,6 +47,7 @@ type job struct {
 	asset   forge.Asset
 	kind    match.Kind
 	version string // release tag
+	upgrade bool   // an installed version was, or would be, replaced
 	notes   []string
 }
 
@@ -96,6 +99,15 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	} else {
 		text, err = j.binary(info)
 	}
+	if err == nil && j.upgrade && t.PostUpgrade != "" {
+		if in.Test {
+			j.note("would then run: %s", t.PostUpgrade)
+		} else if err = j.postUpgrade(info); err != nil {
+			err = fmt.Errorf("%s, but post_upgrade failed: %w", text, err)
+		} else {
+			j.note("ran: %s", t.PostUpgrade)
+		}
+	}
 	return Result{Text: text, Notes: j.notes}, err
 }
 
@@ -124,6 +136,7 @@ func leftAlone(v, tag string) string {
 }
 
 func (j *job) would(old string) string {
+	j.upgrade = old != ""
 	if old != "" {
 		return fmt.Sprintf("would replace %s with %s", old, j.asset.Name)
 	}
@@ -131,6 +144,7 @@ func (j *job) would(old string) string {
 }
 
 func (j *job) did(old, now string) string {
+	j.upgrade = old != ""
 	if old != "" && old != now {
 		return fmt.Sprintf("updated %s -> %s (%s)", old, now, j.kind)
 	}
@@ -280,21 +294,63 @@ func packageExt(name string) string {
 	return ""
 }
 
+// postUpgradeLimit bounds a post_upgrade command.
+const postUpgradeLimit = 2 * time.Minute
+
+// postUpgrade runs the configured command: as root, as post_upgrade_user, or
+// with --user as the login user.
+func (j *job) postUpgrade(info host.Info) error {
+	cmd := j.t.PostUpgrade
+	if !j.kind.IsPackage() {
+		// The directory may not be in the PATH of a non-login shell.
+		cmd = "PATH=" + host.Quote(j.dest(info)) + ":$PATH; export PATH\n" + cmd
+	}
+	run := j.h.RunRoot
+	if j.User {
+		run = j.h.Run
+	}
+	line := "sh -c " + host.Quote(cmd)
+	if u := j.t.PostUpgradeUser; u != "" && !j.User {
+		// Per-user services find their sockets through XDG_RUNTIME_DIR, which
+		// su does not always set.
+		cmd = `d=/run/user/$(id -u); [ -z "$XDG_RUNTIME_DIR" ] && [ -d "$d" ] && export XDG_RUNTIME_DIR="$d"` + "\n" + cmd
+		line = "su -s /bin/sh - " + host.Quote(u) + " -c " + host.Quote(cmd)
+	}
+	ctx, cancel := context.WithTimeout(j.ctx, postUpgradeLimit)
+	defer cancel()
+	// The command may leave a daemon behind. Give it a file for its output: ssh
+	// would wait for as long as the daemon held a pipe open.
+	_, err := run(ctx, `out=$(mktemp) || exit 1
+`+line+` >"$out" 2>&1 </dev/null
+rc=$?
+tail -n 20 "$out" >&2
+rm -f "$out"
+exit $rc`)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("no end after %s", postUpgradeLimit)
+	}
+	return err
+}
+
 // Binaries.
 
+// dest is the directory for binaries.
+func (j *job) dest(info host.Info) string {
+	switch {
+	case j.Dest != "":
+		return j.Dest
+	case j.User:
+		return path.Join(info.Home, ".local/bin")
+	case j.t.Dest != "":
+		return j.t.Dest
+	}
+	return DefaultDest
+}
+
 func (j *job) binary(info host.Info) (string, error) {
-	dest := DefaultDest
-	if j.t.Dest != "" {
-		dest = j.t.Dest
-	}
-	if j.User {
-		if !path.IsAbs(info.Home) {
-			return "", fmt.Errorf("cannot tell the home directory (HOME is %q)", info.Home)
-		}
-		dest = path.Join(info.Home, ".local/bin")
-	}
-	if j.Dest != "" {
-		dest = j.Dest
+	dest := j.dest(info)
+	if !path.IsAbs(dest) {
+		return "", fmt.Errorf("cannot tell the home directory (HOME is %q)", info.Home)
 	}
 	target := path.Join(dest, j.t.Bin)
 	q := host.Quote(target)

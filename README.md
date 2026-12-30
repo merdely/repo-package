@@ -50,6 +50,18 @@ Most repos need none. When a repo names its files unusually, add an entry to
 explains every setting. If several files fit equally well, repo-package lists them and
 stops rather than guess; a `regex` in the config settles it.
 
+To run a command on the host after an upgrade, for example to restart a service:
+
+    [package.atuin]
+    repo = "atuinsh/atuin"
+    post_upgrade = "atuin daemon restart"
+    post_upgrade_user = "yourname"
+
+It runs as root unless `post_upgrade_user` is set (with `--user`, as the user you log in
+as). It does not run for a first install or when the host is already up to date. If it
+fails, the host counts as failed even though the upgrade itself is done; fix the cause and
+use `--force` to run it again.
+
 A binary's version comes from running it with `--version`. Programs that do not support
 that are installed again on every run.
 

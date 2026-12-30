@@ -25,6 +25,9 @@ type Package struct {
 	Type          string `toml:"type"`
 	Dest          string `toml:"dest"`
 	ReleaseSearch string `toml:"release_search"`
+	// PostUpgrade is a shell command to run on the host after an upgrade.
+	PostUpgrade     string `toml:"post_upgrade"`
+	PostUpgradeUser string `toml:"post_upgrade_user"`
 }
 
 // Host holds overrides for one host.
@@ -83,6 +86,9 @@ func (c *Config) validate() error {
 		if e.Dest != "" && !filepath.IsAbs(e.Dest) {
 			return fmt.Errorf("package %q: dest must be an absolute path", name)
 		}
+		if e.PostUpgradeUser != "" && (e.PostUpgrade == "" || !userRE.MatchString(e.PostUpgradeUser)) {
+			return fmt.Errorf("package %q: post_upgrade_user must be a user name, with post_upgrade set too", name)
+		}
 		if strings.Contains(e.Bin, "/") {
 			return fmt.Errorf("package %q: bin must be a file name; use dest for the directory", name)
 		}
@@ -114,6 +120,7 @@ func entryRepo(name string, e Package) string {
 
 var (
 	partRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	userRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 	portRE = regexp.MustCompile(`:[0-9]+$`)
 )
 

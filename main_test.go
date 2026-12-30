@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"repo-package/internal/forge"
 )
@@ -33,7 +34,9 @@ case "$last" in "sh -c '"*) ;; *) echo "command not wrapped in sh" >&2; exit 9;;
 export R="$W/hosts/${prev#*@}" HOME="$W/hosts/${prev#*@}/home"
 script=$(printf '%s\n' "$last" | sed "s#/etc/os-release#$R/os-release#g; s#/usr/local/#$R/usr/local/#g")
 PATH="$R/bin:$W/remote:$PATH" exec sh -c "$script"`,
-	"remote/id":    `cat "$R/uid" 2>/dev/null || echo 0`,
+	"remote/id": `cat "$R/uid" 2>/dev/null || echo 0`,
+	"remote/su": `echo "su $1 $2 $3 $4" >>"$R/calls"; [ "$4" = nobody2 ] && { echo "su: user nobody2 does not exist" >&2; exit 1; }
+AS=$4 exec sh -c "$6"`,
 	"remote/uname": `[ "$1" = -s ] && echo Linux || cat "$R/arch"`,
 	"remote/ldd":   `cat "$R/ldd" 2>/dev/null || echo "ldd (GNU libc) 2.41"`,
 	"deb/dpkg":     `cat "$R/dpkgarch"`,
@@ -295,6 +298,62 @@ func TestUserInstallOnRemoteHosts(t *testing.T) {
 	}
 	w.has(w.run(0, "--user", "--host", "a", "o/tool"), "up to date (2.0.0)")
 	w.has(w.run(1, "--host", "joe@b", "o/tool"), "joe@b is not root (uid 1000); use --user")
+}
+
+func TestPostUpgrade(t *testing.T) {
+	w := newWorld(t)
+	w.write(".config/repo-package/config.toml", `
+[package.tool]
+repo = "o/tool"
+post_upgrade = '''echo "$AS ran $(tool --version) it's" >>"$R/hook"; sleep 20 &'''
+post_upgrade_user = "mike"
+[package.bad]
+repo = "o/tool"
+bin = "tool"
+post_upgrade = "echo no such service; exit 4"
+[package.nouser]
+repo = "o/tool"
+bin = "tool"
+post_upgrade = "true"
+post_upgrade_user = "nobody2"
+`[1:])
+	old := "#!/bin/sh\necho tool 1.0.0\n"
+	w.host("a", "alpine", "", "", "x86_64", "")
+	w.write("hosts/a/usr/local/bin/tool", old)
+	w.host("fresh", "alpine", "", "", "x86_64", "")
+	w.host("deb", "debian", "", "deb", "x86_64", "tool 1.0\n")
+
+	w.has(w.run(0, "--test", "--host", "a", "tool"), "would then run: echo")
+	if w.read("hosts/a/hook") != "" {
+		t.Error("--test ran the command")
+	}
+	start := time.Now()
+	w.has(w.run(0, "--host", "a", "tool"), "updated 1.0.0 -> 2.0.0 (tar)", "note: ran: echo")
+	if time.Since(start) > 15*time.Second {
+		t.Error("waited for a process the command left behind")
+	}
+	if got := w.read("hosts/a/hook"); got != "mike ran tool version 2.0.0 it's\n" {
+		t.Errorf("command: %q", got)
+	}
+	if !strings.Contains(w.read("hosts/a/calls"), "su -s /bin/sh - mike") {
+		t.Error("did not switch user")
+	}
+	w.has(w.run(0, "--host", "a", "tool"), "up to date")
+	w.has(w.run(0, "--host", "fresh", "tool"), "installed 2.0.0")
+	if strings.Count(w.read("hosts/a/hook"), "\n") != 1 || w.read("hosts/fresh/hook") != "" {
+		t.Error("ran without an upgrade")
+	}
+	w.has(w.run(1, "--host", "deb", "bad"), "FAILED: updated 1.0 -> 2.0.0 (deb), but post_upgrade failed: no such service")
+	w.has(w.run(1, "--force", "--host", "deb", "nouser"), "post_upgrade failed: su: user nobody2 does not exist")
+
+	// With --user the login user runs it.
+	w.write("hosts/a/uid", "1000")
+	w.write("hosts/a/home/.local/bin/tool", old)
+	w.write("hosts/a/calls", "")
+	w.has(w.run(0, "--user", "--host", "a", "tool"), "updated 1.0.0 -> 2.0.0", "note: ran")
+	if w.read("hosts/a/calls") != "" {
+		t.Error("--user used su")
+	}
 }
 
 func TestUsageErrors(t *testing.T) {

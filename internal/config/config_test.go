@@ -60,7 +60,7 @@ repo = "VictoriaMetrics/VictoriaMetrics"
 func TestLoadRejects(t *testing.T) {
 	for _, s := range []string{
 		"[package.a]\nregx = 'x'", "[package.a]\ntype = 'msi'", "[package.a]\nregex = '('",
-		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[host.h]\narch = 'vax'", "nonsense",
+		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
 	} {
 		if _, err := load(t, s); err == nil {
 			t.Errorf("accepted %q", s)

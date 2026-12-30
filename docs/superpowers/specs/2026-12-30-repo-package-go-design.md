@@ -149,6 +149,11 @@ the alias. Unknown keys are errors, to catch typos. `sudo` is dropped: installs 
 I will convert the repo's `software.conf` to an example. Entries with a tar or zip `regex`
 (alloy, netbird, vector) keep using the archive unless you remove it.
 
+`post_upgrade` is a shell command run on the host after an installed version was replaced
+(also by `--force`), never after a first install. It runs as root, as `post_upgrade_user`
+through `su`, or with `--user` as the login user. Output goes to a file, so a daemon it
+starts cannot hold the ssh session open; it may take 2 minutes. A failure fails the host.
+
 ## Forges
 
 GitHub, and Gitea/Forgejo/Codeberg through the same client, since they share GitHub's

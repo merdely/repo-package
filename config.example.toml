@@ -9,6 +9,10 @@
 # type           = "deb|rpm|pacman|tar|zip|executable|appimage"   always use this type
 # dest           = "/dir"        directory for binaries (default: /usr/local/bin)
 # release_search = "regex"       use the newest release whose whole tag matches
+# post_upgrade   = "command"     shell command to run on the host after an upgrade; not
+#                                run for a first install or when already up to date
+# post_upgrade_user = "name"     run it as this user (default: root, or with --user the
+#                                user you log in as). Needed for per-user services.
 #
 # {ARCH}, {SYSTEM} and {STDLIB} work in regex and srcbin.
 # An entry whose regex names a tar or zip file uses that file even on hosts that
@@ -35,6 +39,9 @@ dest = '/usr/local/sbin'
 
 [package.atuin]
 repo = 'atuinsh/atuin'
+# The atuin daemon belongs to a user, so set the user that runs it:
+# post_upgrade = 'atuin daemon restart'
+# post_upgrade_user = 'yourname'
 regex = '/atuin-{ARCH}-unknown-{SYSTEM}-{STDLIB}\.tar\.gz$'
 
 [package.logseq]
