@@ -45,6 +45,10 @@ The same files then go to every mirror that is set up with `MIRROR_*` variables 
 secrets, along with the code; see the action `custom-mirror-push`. `mirror.yml` pushes the
 code after every push to `main`. Mirrors build nothing themselves.
 
+Running the workflow again for a tag that is already published from the same commit
+builds nothing: it uses the published files and only updates the mirrors. Tick `rebuild`
+under "Run workflow" to build anyway.
+
 repo-package can then update itself:
 
     repo-package src.erdely.in/mike/repo-package

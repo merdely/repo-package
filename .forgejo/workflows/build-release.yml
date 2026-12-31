@@ -2,7 +2,8 @@ name: Build Release
 
 # Builds repo-package for every platform and publishes a release.
 # Runs when a version tag is pushed. To build a tag again, use "Re-run" or run it
-# by hand; both replace the release of that tag.
+# by hand. If the release of that tag is complete and was built from the same
+# commit, its files are used again and only the mirrors are updated.
 #
 # The same files are then published on every mirror set up with MIRROR_*
 # variables and secrets; see actions/custom-mirror-push.
@@ -17,6 +18,10 @@ on:
         description: 'Tag to build, like v0.9.8'
         required: true
         type: string
+      rebuild:
+        description: 'Build again, even if this tag is already published'
+        default: false
+        type: boolean
 
 jobs:
   release:
@@ -42,12 +47,6 @@ jobs:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           fetch-depth: 0 # the mirrors need the whole history
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version: 'stable'
-          cache: false
-
       - name: Install make
         run: command -v make || { sudo apt-get update -y && sudo apt-get install -y make; }
 
@@ -63,17 +62,70 @@ jobs:
           fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Look for files that are already published
+        id: published
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          REBUILD: ${{ github.event.inputs.rebuild }}
+          SHA: ${{ steps.source.outputs.sha }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir -p dist
+          git log -1 --format=%B > dist/notes.md
+          # Succeeds if the release has all files, undamaged and built from this
+          # commit. Go records the commit in every program.
+          published() (
+            set -e
+            sums="repo-package_${TAG#v}_checksums.txt"
+            mkdir -p dist/published
+            cd dist/published
+            curl -sSfL --retry 3 -o "$sums" "$URL/$sums"
+            files=$(awk '{print $2}' "$sums")
+            [ -n "$files" ]
+            for f in $files; do curl -sSfL --retry 3 -o "$f" "$URL/$f"; done
+            sha256sum -c "$sums"
+            for f in $files; do
+              tar -xzOf "$f" repo-package | grep -a "vcs.revision=$SHA" > /dev/null ||
+                { echo "$f was built from another commit"; exit 1; }
+            done
+          )
+          reuse=false
+          if [ "$REBUILD" = true ]; then
+            echo "Building again, as asked."
+          else
+            set +e
+            published
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              reuse=true
+              mv dist/published dist/release
+              echo "$TAG is already published; using those files."
+            else
+              echo "No usable release of $TAG yet; building it."
+            fi
+          fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        if: steps.published.outputs.reuse != 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version: 'stable'
+          cache: true # mostly the standard library, compiled for every platform
+
       - name: Test
+        if: steps.published.outputs.reuse != 'true'
         run: make check
 
       - name: Build
         id: build
-        run: |
-          make dist
-          git log -1 --format=%B > dist/notes.md
+        if: steps.published.outputs.reuse != 'true'
+        run: make dist
 
       - name: Create release
         id: release
+        if: steps.published.outputs.reuse != 'true'
         uses: actions/forgejo-release@v2
         with:
           direction: upload
@@ -102,7 +154,7 @@ jobs:
         with:
           email_notification: ${{ vars.EMAIL_NOTIFICATION || 'true' }}
           smtp_server: ${{ vars.SMTP_SERVER || 'smtp.erdely.in:587' }}
-          subject: "${{ github.repository }} ${{ steps.tag.outputs.tag }}: release ${{ steps.release.outcome == 'success' && 'published' || 'FAILED' }}${{ steps.mirrors.outcome == 'failure' && ', mirrors FAILED' || '' }}"
+          subject: "${{ github.repository }} ${{ steps.tag.outputs.tag }}: release ${{ steps.release.outcome == 'success' && 'published' || steps.published.outputs.reuse == 'true' && 'already published' || 'FAILED' }}${{ steps.mirrors.outcome == 'failure' && ', mirrors FAILED' || '' }}"
           message_body: "Build: ${{ steps.build.outcome }}\\nRelease: ${{ steps.release.outcome }}\\nMirrors: ${{ steps.mirrors.outcome }}\\n\\n${{ github.event.repository.html_url }}/releases"
           smtp_to_address: ${{ vars.SMTP_TO_ADDRESS || 'mike@erdelynet.com' }}
           smtp_to_name: ${{ vars.SMTP_TO_NAME || 'Michael Erdely' }}
