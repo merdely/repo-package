@@ -394,7 +394,9 @@ exit 0`)
 	if err != nil {
 		return "", err
 	}
+	archive := ""
 	if j.kind == match.Tar || j.kind == match.Zip {
+		archive = local
 		pattern := regexp.QuoteMeta(j.t.Bin)
 		if j.t.SrcBin != "" {
 			pattern = match.Expand(j.t.SrcBin, info.Platform)
@@ -415,7 +417,7 @@ exit 0`)
 	if err := j.h.Put(j.ctx, local, tmp); err != nil {
 		return "", err
 	}
-	run := j.h.RunRoot
+	var run runner = j.h.RunRoot
 	if j.h.IsLocal() {
 		// Do not use sudo for a directory the user can write to.
 		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.User {
@@ -436,5 +438,9 @@ mv -f "$new" %s`, host.Quote(dest), q, host.Quote(tmp), q)); err != nil {
 	if now == "" {
 		now = j.version
 	}
-	return j.did(old, now) + " in " + dest, nil
+	text := j.did(old, now) + " in " + dest
+	if archive != "" {
+		text += j.man(archive, dest, info, run)
+	}
+	return text, nil
 }

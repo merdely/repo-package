@@ -89,6 +89,13 @@ use `--force` to run it again.
 A binary's version comes from running it with `--version`. Programs that do not support
 that are installed again on every run.
 
+Man pages in a tarball or zip are installed along with the binary, in `share/man` next to
+its `bin` directory: `/usr/local/share/man`, or `~/.local/share/man` with `--user`. `man`
+finds them there when the `bin` directory is in your `PATH`. OpenBSD differs: there they go
+to `/usr/local/man`, and `--user` needs `MANPATH`. A directory from `--dest` or `dest` that
+is not called `bin` or `sbin` gets no man pages. For a program that is already up to date,
+use `--force` once to add its man pages.
+
 ## Supported sites
 
 - GitHub: `owner/repo` or `github.com/owner/repo`

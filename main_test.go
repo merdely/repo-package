@@ -140,12 +140,17 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-func targz(name, body string) string {
+// targz makes an archive with a program and more files: name, body, ...
+func targz(name, body string, more ...string) string {
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
 	a := tar.NewWriter(z)
 	_ = a.WriteHeader(&tar.Header{Name: "dir/" + name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
 	_, _ = a.Write([]byte(body))
+	for i := 0; i+1 < len(more); i += 2 {
+		_ = a.WriteHeader(&tar.Header{Name: "dir/" + more[i], Mode: 0o644, Size: int64(len(more[i+1])), Typeflag: tar.TypeReg})
+		_, _ = a.Write([]byte(more[i+1]))
+	}
 	a.Close()
 	z.Close()
 	return b.String()
@@ -299,6 +304,55 @@ func TestUserInstallOnRemoteHosts(t *testing.T) {
 	}
 	w.has(w.run(0, "--user", "--host", "a", "o/tool"), "up to date (2.0.0)")
 	w.has(w.run(1, "--host", "joe@b", "o/tool"), "joe@b is not root (uid 1000); use --user")
+}
+
+func TestManPages(t *testing.T) {
+	w := newWorld(t)
+	page := ".TH TOOL 1\nversion two\n"
+	for _, os := range []string{"linux", "darwin", "openbsd"} {
+		// A name of its own: "tool" has no man page.
+		w.asset("paged_2.0.0_"+os+"_amd64.tar.gz", targz("paged", "#!/bin/sh\necho paged 2.0.0\n",
+			"man/paged.1", page, "man/paged.conf.5", ".TH PAGED 5\n"))
+	}
+	for h, os := range map[string]string{"l": "Linux", "m": "Darwin", "o": "OpenBSD"} {
+		w.host(h, "", "", "", "amd64", "")
+		w.write("hosts/"+h+"/os", os)
+	}
+	w.write("hosts/l/usr/local/bin/paged", "#!/bin/sh\necho paged 1.0.0\n")
+	w.write("hosts/l/usr/local/share/man/man1/paged.1", ".TH TOOL 1\nversion one\n")
+	w.has(w.run(0, "--host", "l,m,o", "o/paged"),
+		"updated 1.0.0 -> 2.0.0 (tar) in /usr/local/bin, 2 man pages in /usr/local/share/man",
+		"installed 2.0.0 (tar) in /usr/local/bin, 2 man pages in /usr/local/man", "3 ok, 0 failed")
+	for h, dir := range map[string]string{"l": "share/man", "m": "share/man", "o": "man"} {
+		p := "hosts/" + h + "/usr/local/" + dir + "/man1/paged.1"
+		if w.read(p) != page || w.read("hosts/"+h+"/usr/local/"+dir+"/man5/paged.conf.5") == "" {
+			t.Errorf("%s: man pages missing or old", h)
+		}
+		if fi, err := os.Stat(filepath.Join(w.dir, p)); err == nil && fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: mode %v", h, fi.Mode())
+		}
+	}
+
+	// In the home directory, and where only the user can tell man about it.
+	w.write("hosts/l/uid", "1000")
+	w.write("hosts/o/uid", "1000")
+	out := w.run(0, "--user", "--host", "l,o", "o/paged")
+	w.has(out, "2 man pages in "+w.dir+"/hosts/l/home/.local/share/man",
+		"export MANPATH="+w.dir+"/hosts/o/home/.local/share/man:")
+	if strings.Count(out, "MANPATH") != 1 || w.read("hosts/l/home/.local/share/man/man1/paged.1") != page {
+		t.Errorf("user install:\n%s", out)
+	}
+
+	// Trouble with man pages does not fail the install.
+	w.host("x", "", "", "", "amd64", "")
+	w.write("hosts/x/usr/local/share", "a file")
+	w.has(w.run(0, "--host", "x", "o/paged"), "installed 2.0.0 (tar) in /usr/local/bin", "man pages not installed in /usr/local/share/man", "1 ok, 0 failed")
+	w.host("y", "", "", "", "amd64", "")
+	w.has(w.run(0, "--dest", w.dir+"/tools", "--host", "y", "o/paged"), "man pages not installed: "+w.dir+"/tools has no matching man directory")
+	w.host("z", "", "", "", "amd64", "")
+	if out := w.run(0, "--host", "z", "o/tool"); strings.Contains(out, "man page") {
+		t.Errorf("no pages, but:\n%s", out)
+	}
 }
 
 func TestPostUpgrade(t *testing.T) {
