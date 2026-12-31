@@ -41,6 +41,10 @@ for Linux (amd64, arm64), macOS (amd64, arm64), FreeBSD (amd64) and OpenBSD (amd
 publishes the release. The tag must match the version in `version.go`. `make dist` builds
 the same files in `dist/release/`.
 
+The same files then go to every mirror that is set up with `MIRROR_*` variables and
+secrets, along with the code; see the action `custom-mirror-push`. `mirror.yml` pushes the
+code after every push to `main`. Mirrors build nothing themselves.
+
 repo-package can then update itself:
 
     repo-package src.erdely.in/mike/repo-package
