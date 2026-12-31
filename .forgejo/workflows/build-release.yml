@@ -1,8 +1,8 @@
 name: Build Release
 
 # Builds repo-package for every platform and publishes a release.
-# Runs when a version tag is pushed. Run it by hand to build a tag again; that
-# replaces the release of that tag.
+# Runs when a version tag is pushed. To build a tag again, use "Re-run" or run it
+# by hand; both replace the release of that tag.
 #
 # The same files are then published on every mirror set up with MIRROR_*
 # variables and secrets; see actions/custom-mirror-push.
@@ -28,7 +28,13 @@ jobs:
         id: tag
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: echo "tag=v${TAG#v}" >> "$GITHUB_OUTPUT"
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          echo "tag=v${TAG#v}" >> "$GITHUB_OUTPUT"
+          # "Re-run" may find the release of the attempt before.
+          override=$MANUAL
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then override=true; fi
+          echo "override=$override" >> "$GITHUB_OUTPUT"
 
       - name: Check out tag
         uses: actions/checkout@v7
@@ -76,7 +82,7 @@ jobs:
           sha: ${{ steps.source.outputs.sha }}
           release-dir: dist/release
           release-notes-file: dist/notes.md
-          override: ${{ github.event_name == 'workflow_dispatch' }}
+          override: ${{ steps.tag.outputs.override }}
 
       - name: Push to mirrors
         id: mirrors
@@ -85,7 +91,7 @@ jobs:
           tag: ${{ steps.tag.outputs.tag }}
           release-dir: dist/release
           release-notes-file: dist/notes.md
-          override: ${{ github.event_name == 'workflow_dispatch' }}
+          override: ${{ steps.tag.outputs.override }}
           vars: ${{ toJSON(vars) }}
           secrets: ${{ toJSON(secrets) }}
 

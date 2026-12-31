@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"repo-package/internal/match"
 )
@@ -92,8 +93,15 @@ func TestRealSSH(t *testing.T) {
 		t.Errorf("probe: %+v %v", in, err)
 	}
 	h.Close()
-	if _, err := os.Stat(h.control); err == nil {
-		t.Error("shared connection still open")
+	// ssh confirms the exit first and removes its socket a moment later.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(h.control); err != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Error("shared connection still open")
+			break
+		}
 	}
 	// As a user: no root needed, and ssh picks the login name.
 	_ = os.Remove(d + "/bin/id")
