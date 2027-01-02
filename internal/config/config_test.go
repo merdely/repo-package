@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,11 +58,48 @@ repo = "VictoriaMetrics/VictoriaMetrics"
 	}
 }
 
+func TestHostSettings(t *testing.T) {
+	c, err := load(t, `
+[package.a]
+repo = "o/a"
+bin = ["a", "b"]
+dest = "/opt/bin"
+post_upgrade = ["one", "two"]
+post_upgrade_user = "mike"
+[package.a.host.h]
+post_upgrade = "three"
+[package.a.host."i.example.com"]
+bin = "c"
+post_upgrade = ""
+user = true
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := c.Resolve("o/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"other":         "a [b] /opt/bin [one two] mike false",
+		"h":             "a [b] /opt/bin [three] mike false",
+		"i.example.com": "c [] /opt/bin []  true",
+	} {
+		x := g.On([]string{"me@" + host, host})
+		if got := fmt.Sprint(x.Bin, " ", x.Extra, " ", x.Dest, " ", x.PostUpgrade, " ", x.PostUpgradeUser, " ", x.User); got != want || x.Slug() != "o/a" {
+			t.Errorf("%s: got %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestLoadRejects(t *testing.T) {
 	for _, s := range []string{
 		"[package.a]\nregx = 'x'", "[package.a]\ntype = 'msi'", "[package.a]\nregex = '('",
 		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[package.a]\nbin = ['x', 'y/z']", "[package.a]\nbin = ['x', 'x']", "[package.a]\nbin = ['x', '']",
 		"[package.a]\nbin = ['x', '..']", "[package.a]\nbin = 3", "[package.a]\nuser = 'yes'", "[package.a]\nuser = true\ntype = 'deb'", "[package.a]\nbin = ['x', 3]", "[package.a]\ntype = 'appimage'\nbin = ['x', 'y']", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
+		"[package.a]\npost_upgrade = ['x', '']", "[package.a]\npost_upgrade = ['x', 3]", "[package.a]\npre_upgrade_user = 'mike'",
+		"[package.a.host.h]\nrepo = 'b/c'", "[package.a.host.h]\nrelease_search = 'x'", "[package.a.host.h]\nregx = 'x'", "[package.a.host.h]\ndest = 'x'",
+		"[package.a.host.h.host.i]\nbin = 'x'", "[package.a]\nhost = 'x'",
 	} {
 		if _, err := load(t, s); err == nil {
 			t.Errorf("accepted %q", s)

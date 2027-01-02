@@ -17,40 +17,48 @@ import (
 
 // Package holds the settings for one package entry.
 type Package struct {
-	Repo    string `toml:"repo"`
-	Regex   string `toml:"regex"`
-	SrcBin  string `toml:"srcbin"`
-	Bins    Names  `toml:"bin"`
-	PkgName string `toml:"pkgname"`
-	Type    string `toml:"type"`
-	Dest    string `toml:"dest"`
+	Repo    string  `toml:"repo"`
+	Regex   string  `toml:"regex"`
+	SrcBin  string  `toml:"srcbin"`
+	Bins    Strings `toml:"bin"`
+	PkgName string  `toml:"pkgname"`
+	Type    string  `toml:"type"`
+	Dest    string  `toml:"dest"`
 	// User asks for an install in the login user's ~/.local/bin, without root.
 	User          bool   `toml:"user"`
 	ReleaseSearch string `toml:"release_search"`
-	// PostUpgrade is a shell command to run on the host after an upgrade.
-	PostUpgrade     string `toml:"post_upgrade"`
-	PostUpgradeUser string `toml:"post_upgrade_user"`
+	// Shell commands to run on the host around an upgrade, in order.
+	PreUpgrade      Strings `toml:"pre_upgrade"`
+	PreUpgradeUser  string  `toml:"pre_upgrade_user"`
+	PostUpgrade     Strings `toml:"post_upgrade"`
+	PostUpgradeUser string  `toml:"post_upgrade_user"`
+
+	// Host holds settings that differ on one host; Load turns them into hosts.
+	Host  map[string]toml.Primitive `toml:"host"`
+	hosts map[string]Package
 }
 
-// Names is one name or a list of them.
-type Names []string
+// Strings is one string or a list of them.
+type Strings []string
 
-// UnmarshalTOML accepts a string or a list of strings.
-func (n *Names) UnmarshalTOML(v any) error {
+// UnmarshalTOML accepts a string or a list of strings. It replaces what was
+// there: a host's setting overrides the one of the package.
+func (l *Strings) UnmarshalTOML(v any) error {
+	*l = nil
 	if s, ok := v.(string); ok {
 		if s != "" {
-			*n = Names{s}
+			*l = Strings{s}
 		}
 		return nil
 	}
-	l, ok := v.([]any)
-	for _, e := range l {
+	list, ok := v.([]any)
+	for _, e := range list {
 		s, isString := e.(string)
 		ok = ok && isString
-		*n = append(*n, s)
+		*l = append(*l, s)
 	}
 	if !ok {
-		return errors.New("bin must be a name or a list of names")
+		return errors.New("must be a string or a list of strings")
 	}
 	return nil
 }
@@ -88,6 +96,9 @@ func Load(path string, required bool) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
+	if err := c.decodeHosts(md); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
 	if extra := md.Undecoded(); len(extra) > 0 {
 		return nil, fmt.Errorf("config %s: unknown setting %q", path, extra[0].String())
 	}
@@ -97,43 +108,54 @@ func Load(path string, required bool) (*Config, error) {
 	return c, nil
 }
 
-func (c *Config) validate() error {
-	p := match.Platform{OS: "linux", Arch: "amd64", Libc: "gnu"}
+// decodeHosts puts the settings for single hosts on top of their package's.
+func (c *Config) decodeHosts(md toml.MetaData) error {
 	for name, e := range c.Package {
-		for key, pat := range map[string]string{"regex": e.Regex, "srcbin": e.SrcBin, "release_search": e.ReleaseSearch} {
-			if _, err := regexp.Compile(match.Expand(pat, p)); err != nil {
-				return fmt.Errorf("package %q: %s: %w", name, key, err)
+		// The decoder skips a value that is not a table without an error. A table
+		// that only exists through [package.NAME.host.HOST] has no type.
+		if k := md.Type("package", name, "host"); k != "" && k != "Hash" {
+			return fmt.Errorf("package %q: host must be a table, like [package.%s.host.HOST]", name, name)
+		}
+		hosts := map[string]Package{}
+		for h, p := range e.Host {
+			set := func(key string) bool { return md.IsDefined("package", name, "host", h, key) }
+			for _, key := range []string{"repo", "release_search", "host"} {
+				if set(key) {
+					return fmt.Errorf("package %q, host %q: %s cannot differ per host", name, h, key)
+				}
 			}
-		}
-		if e.Type != "" {
-			if _, err := match.ParseKind(e.Type); err != nil {
-				return fmt.Errorf("package %q: %w", name, err)
+			o := e
+			o.Host = nil
+			if err := md.PrimitiveDecode(p, &o); err != nil {
+				return fmt.Errorf("package %q, host %q: %w", name, h, err)
 			}
-		}
-		if e.User && match.Kind(e.Type).IsPackage() {
-			return fmt.Errorf("package %q: %s packages need root, so user cannot be true", name, e.Type)
-		}
-		if e.Dest != "" && !filepath.IsAbs(e.Dest) {
-			return fmt.Errorf("package %q: dest must be an absolute path", name)
-		}
-		if e.PostUpgradeUser != "" && (e.PostUpgrade == "" || !userRE.MatchString(e.PostUpgradeUser)) {
-			return fmt.Errorf("package %q: post_upgrade_user must be a user name, with post_upgrade set too", name)
-		}
-		seen := map[string]bool{}
-		for _, b := range e.Bins {
-			if b == "" || b == "." || b == ".." || strings.ContainsAny(b, "/\n") {
-				return fmt.Errorf("package %q: bin %q must be a file name; use dest for the directory", name, b)
+			// Turning a command off must not require turning off its user too.
+			if len(o.PreUpgrade) == 0 && !set("pre_upgrade_user") {
+				o.PreUpgradeUser = ""
 			}
-			if seen[b] {
-				return fmt.Errorf("package %q: bin has %q twice", name, b)
+			if len(o.PostUpgrade) == 0 && !set("post_upgrade_user") {
+				o.PostUpgradeUser = ""
 			}
-			seen[b] = true
+			hosts[h] = o
 		}
-		if k := match.Kind(e.Type); len(e.Bins) > 1 && (k == match.Exec || k == match.AppImage) {
-			return fmt.Errorf("package %q: type %s is a single program, but bin lists several", name, k)
+		e.hosts = hosts
+		c.Package[name] = e
+	}
+	return nil
+}
+
+func (c *Config) validate() error {
+	for name, e := range c.Package {
+		if err := e.validate(); err != nil {
+			return fmt.Errorf("package %q: %w", name, err)
 		}
 		if _, _, _, err := splitRepo(entryRepo(name, e)); err != nil {
 			return fmt.Errorf("package %q: %w", name, err)
+		}
+		for h, o := range e.hosts {
+			if err := o.validate(); err != nil {
+				return fmt.Errorf("package %q, host %q: %w", name, h, err)
+			}
 		}
 	}
 	for name, h := range c.Host {
@@ -147,6 +169,53 @@ func (c *Config) validate() error {
 				return fmt.Errorf("host %q: %w", name, err)
 			}
 		}
+	}
+	return nil
+}
+
+func (e Package) validate() error {
+	p := match.Platform{OS: "linux", Arch: "amd64", Libc: "gnu"}
+	for key, pat := range map[string]string{"regex": e.Regex, "srcbin": e.SrcBin, "release_search": e.ReleaseSearch} {
+		if _, err := regexp.Compile(match.Expand(pat, p)); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	if e.Type != "" {
+		if _, err := match.ParseKind(e.Type); err != nil {
+			return err
+		}
+	}
+	if e.User && match.Kind(e.Type).IsPackage() {
+		return fmt.Errorf("%s packages need root, so user cannot be true", e.Type)
+	}
+	if e.Dest != "" && !filepath.IsAbs(e.Dest) {
+		return errors.New("dest must be an absolute path")
+	}
+	for _, h := range []struct {
+		key, user string
+		commands  Strings
+	}{{"pre_upgrade", e.PreUpgradeUser, e.PreUpgrade}, {"post_upgrade", e.PostUpgradeUser, e.PostUpgrade}} {
+		if h.user != "" && (len(h.commands) == 0 || !userRE.MatchString(h.user)) {
+			return fmt.Errorf("%s_user must be a user name, with %s set too", h.key, h.key)
+		}
+		for _, cmd := range h.commands {
+			if strings.TrimSpace(cmd) == "" {
+				return fmt.Errorf("%s has an empty command", h.key)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, b := range e.Bins {
+		if b == "" || b == "." || b == ".." || strings.ContainsAny(b, "/\n") {
+			return fmt.Errorf("bin %q must be a file name; use dest for the directory", b)
+		}
+		if seen[b] {
+			return fmt.Errorf("bin has %q twice", b)
+		}
+		seen[b] = true
+	}
+	if k := match.Kind(e.Type); len(e.Bins) > 1 && (k == match.Exec || k == match.AppImage) {
+		return fmt.Errorf("type %s is a single program, but bin lists several", k)
 	}
 	return nil
 }
@@ -221,9 +290,23 @@ func newTarget(repo string, e Package) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
-	t := Target{Forge: f, Owner: o, Name: n, Package: e, Bin: n}
+	return Target{Forge: f, Owner: o, Name: n}.with(e), nil
+}
+
+func (t Target) with(e Package) Target {
+	t.Package, t.Bin, t.Extra = e, t.Name, nil
 	if len(e.Bins) > 0 {
 		t.Bin, t.Extra = e.Bins[0], e.Bins[1:]
 	}
-	return t, nil
+	return t
+}
+
+// On returns t with the settings for a host, which is known by any of names.
+func (t Target) On(names []string) Target {
+	for _, n := range names {
+		if o, ok := t.hosts[n]; ok {
+			return t.with(o)
+		}
+	}
+	return t
 }

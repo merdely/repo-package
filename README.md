@@ -98,17 +98,35 @@ To always install a program like `--user` does, set that in its entry:
 then gets two ssh logins, one as root and one as you. Changing the setting does not remove
 a copy that is already installed in the other place.
 
-To run a command on the host after an upgrade, for example to restart a service:
+To run commands on the host around an upgrade, for example to restart a service:
 
     [package.atuin]
     repo = "atuinsh/atuin"
-    post_upgrade = "atuin daemon restart"
+    pre_upgrade = "systemctl stop something"
+    post_upgrade = ["atuin daemon restart", "atuin --version"]
     post_upgrade_user = "yourname"
 
-It runs as root unless `post_upgrade_user` is set (with `--user`, as the user you log in
-as). It does not run for a first install or when the host is already up to date. If it
-fails, the host counts as failed even though the upgrade itself is done; fix the cause and
-use `--force` to run it again.
+Each is one command or a list. A list runs in order, each command in a shell of its own,
+and stops at the first one that fails. They run as root unless `pre_upgrade_user` or
+`post_upgrade_user` is set (in a user install, as the user you log in as). They do not run
+for a first install or when the host is already up to date.
+
+- `pre_upgrade` runs at the last moment, when the new files are already on the host. If it
+  fails, the host is not upgraded.
+- If the upgrade itself fails after that, `post_upgrade` does not run, and a note says so:
+  a service that `pre_upgrade` stopped is then still stopped.
+- If `post_upgrade` fails, the host counts as failed even though the upgrade is done; fix
+  the cause and use `--force` to run it all again.
+
+A host can have its own settings for a package. What you leave out stays as it is for the
+package, and `""` turns a command off:
+
+    [package.atuin.host.tarvos]
+    post_upgrade = ["command1", "command2"]
+
+Everything but `repo` and `release_search` can be set this way. The name is the one given to
+`--host`; quote it if it has dots, as in `[package.atuin.host."tarvos.example.com"]`. When
+you run repo-package on tarvos itself, its own host name works too.
 
 A binary's version comes from running it with `--version`. Programs that do not support
 that are installed again on every run.

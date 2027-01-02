@@ -49,6 +49,7 @@ type job struct {
 	kind    match.Kind
 	version string // release tag
 	upgrade bool   // an installed version was, or would be, replaced
+	preRan  bool   // pre_upgrade did its work
 	notes   []string
 }
 
@@ -103,17 +104,25 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	}
 	var text string
 	if kind.IsPackage() {
-		text, err = j.pkg()
+		text, err = j.pkg(info)
 	} else {
 		text, err = j.binary(info)
 	}
-	if err == nil && j.upgrade && t.PostUpgrade != "" {
-		if in.Test {
-			j.note("would then run: %s", t.PostUpgrade)
-		} else if err = j.postUpgrade(info); err != nil {
-			err = fmt.Errorf("%s, but post_upgrade failed: %w", text, err)
-		} else {
-			j.note("ran: %s", t.PostUpgrade)
+	switch {
+	case err != nil:
+		if j.preRan {
+			j.note("pre_upgrade had already run; post_upgrade did not")
+		}
+	case j.upgrade && in.Test:
+		for _, c := range t.PreUpgrade {
+			j.note("would first run: %s", c)
+		}
+		for _, c := range t.PostUpgrade {
+			j.note("would then run: %s", c)
+		}
+	case j.upgrade:
+		if err = j.commands(info, t.PostUpgrade, t.PostUpgradeUser); err != nil {
+			err = fmt.Errorf("%s, but post_upgrade failed%w", text, err)
 		}
 	}
 	return Result{Text: text, Notes: j.notes}, err
@@ -200,7 +209,7 @@ func (j *job) inspect(file string) (name, version string, err error) {
 	return f[0], f[1], nil
 }
 
-func (j *job) pkg() (string, error) {
+func (j *job) pkg(info host.Info) (string, error) {
 	name := j.t.PkgName
 	if name == "" {
 		name = strings.ToLower(j.t.Name)
@@ -276,6 +285,9 @@ func (j *job) pkg() (string, error) {
 	case match.Pacman:
 		script = "pacman -U --noconfirm " + q
 	}
+	if err := j.preUpgrade(info, old); err != nil {
+		return "", err
+	}
 	if _, err := j.h.RunRoot(j.ctx, script+" </dev/null"); err != nil {
 		return "", err
 	}
@@ -304,13 +316,39 @@ func packageExt(name string) string {
 	return ""
 }
 
-// postUpgradeLimit bounds a post_upgrade command.
-const postUpgradeLimit = 2 * time.Minute
+// commandLimit bounds one pre_upgrade or post_upgrade command.
+const commandLimit = 2 * time.Minute
 
-// postUpgrade runs the configured command: as root, as post_upgrade_user, or
-// with --user as the login user.
-func (j *job) postUpgrade(info host.Info) error {
-	cmd := j.t.PostUpgrade
+// preUpgrade runs the pre_upgrade commands if old is about to be replaced. All
+// that can fail early, like the download, comes before it.
+func (j *job) preUpgrade(info host.Info, old string) error {
+	if old == "" || len(j.t.PreUpgrade) == 0 {
+		return nil
+	}
+	if err := j.commands(info, j.t.PreUpgrade, j.t.PreUpgradeUser); err != nil {
+		return fmt.Errorf("not upgraded, pre_upgrade failed%w", err)
+	}
+	j.preRan = true
+	return nil
+}
+
+// commands runs cmds in order until one fails. The error continues a sentence.
+func (j *job) commands(info host.Info, cmds []string, user string) error {
+	for _, c := range cmds {
+		if err := j.command(info, c, user); err != nil {
+			if len(cmds) > 1 {
+				return fmt.Errorf(" at %q: %w", c, err)
+			}
+			return fmt.Errorf(": %w", err)
+		}
+		j.note("ran: %s", c)
+	}
+	return nil
+}
+
+// command runs a configured command: as root, as the given user, or for a user
+// install as the login user.
+func (j *job) command(info host.Info, cmd, user string) error {
 	if !j.kind.IsPackage() {
 		// The directory may not be in the PATH of a non-login shell.
 		cmd = "PATH=" + host.Quote(j.dest(info)) + ":$PATH; export PATH\n" + cmd
@@ -320,7 +358,7 @@ func (j *job) postUpgrade(info host.Info) error {
 		run = j.h.Run
 	}
 	line := "sh -c " + host.Quote(cmd)
-	if u := j.t.PostUpgradeUser; u != "" && !j.t.User {
+	if u := user; u != "" && !j.t.User {
 		// Per-user services find their sockets through XDG_RUNTIME_DIR, which
 		// su does not always set.
 		cmd = `d=/run/user/$(id -u); [ -z "$XDG_RUNTIME_DIR" ] && [ -d "$d" ] && export XDG_RUNTIME_DIR="$d"` + "\n" + cmd
@@ -330,7 +368,7 @@ func (j *job) postUpgrade(info host.Info) error {
 			line = "su - " + host.Quote(u) + " -c " + host.Quote("sh -c "+host.Quote(cmd))
 		}
 	}
-	ctx, cancel := context.WithTimeout(j.ctx, postUpgradeLimit)
+	ctx, cancel := context.WithTimeout(j.ctx, commandLimit)
 	defer cancel()
 	// The command may leave a daemon behind. Give it a file for its output: ssh
 	// would wait for as long as the daemon held a pipe open.
@@ -341,7 +379,7 @@ tail -n 20 "$out" >&2
 rm -f "$out"
 exit $rc`)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("no end after %s", postUpgradeLimit)
+		return fmt.Errorf("no end after %s", commandLimit)
 	}
 	return err
 }
@@ -483,6 +521,11 @@ exit 0`)
 		// Do not use sudo for a directory the user can write to.
 		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.t.User {
 			run = j.h.Run
+		}
+	}
+	if add == "" {
+		if err := j.preUpgrade(info, old); err != nil {
+			return "", err
 		}
 	}
 	// Copy next to the targets, then rename: safe while a program runs. The main

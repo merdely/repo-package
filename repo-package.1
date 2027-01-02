@@ -192,16 +192,37 @@ overrides it.
 .B release_search
 Use the newest release whose whole tag matches this regular expression.
 .TP
-.B post_upgrade
-A shell command to run on the host after an upgrade, for example to restart a service.
+.B pre_upgrade
+A shell command to run on the host right before an upgrade, or a list of them.
+A list runs in order, each command in a shell of its own, until one fails.
+If one fails, the host is not upgraded.
 It does not run for a first install or when the host is up to date.
+.TP
+.B post_upgrade
+The same, right after an upgrade, for example to restart a service.
 If it fails, the host counts as failed, although the upgrade is done.
+If the upgrade itself fails, it does not run.
+.TP
+.B pre_upgrade_user
+The user that runs
+.BR pre_upgrade .
+Default: root, or the login user in a user install.
 .TP
 .B post_upgrade_user
-The user that runs
+The same for
 .BR post_upgrade .
-Default: root, or the login user with
-.BR \-\-user .
+.TP
+.B host
+Settings for this package on one host, as a table
+.BI \%[package. NAME .host. HOST ]\fR.
+.I HOST
+is the name given to
+.BR \-\-host ,
+in quotes if it has dots; for this machine, its own name works too.
+All settings but
+.BR repo " and " release_search
+can be given.
+Those left out are the same as for the package, and an empty string turns a command off.
 .PP
 In
 .B regex
@@ -298,6 +319,20 @@ A configuration entry that installs several programs:
 [package.age]
 repo = \(dqFiloSottile/age\(dq
 bin = [\(dqage\(dq, \(dqage\-keygen\(dq, \(dqage\-inspect\(dq]
+.fi
+.RE
+.PP
+Other commands for one host:
+.PP
+.RS
+.nf
+[package.atuin]
+repo = \(dqatuinsh/atuin\(dq
+post_upgrade = \(dqatuin daemon restart\(dq
+post_upgrade_user = \(dqyourname\(dq
+
+[package.atuin.host.tarvos]
+post_upgrade = [\(dqcommand1\(dq, \(dqcommand2\(dq]
 .fi
 .RE
 .SH NOTES

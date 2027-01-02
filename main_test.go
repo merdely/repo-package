@@ -526,6 +526,76 @@ post_upgrade_user = "nobody2"
 	}
 }
 
+func TestCommandsPerHost(t *testing.T) {
+	w := newWorld(t)
+	me, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(".config/repo-package/config.toml", `
+[package.tool]
+repo = "o/tool"
+pre_upgrade = ['echo "$AS pre $(tool --version)" >>"$R/hook"']
+pre_upgrade_user = "ann"
+post_upgrade = ['echo "$AS post1 $(tool --version)" >>"$R/hook"', 'echo "$AS post2" >>"$R/hook"']
+post_upgrade_user = "mike"
+[package.tool.host.b]
+post_upgrade = 'echo "$AS special" >>"$R/hook"'
+[package.tool.host.c]
+pre_upgrade = ["echo one >>$R/hook", "echo stop here >&2; exit 3", "echo never >>$R/hook"]
+pre_upgrade_user = ""
+[package.tool.host.d]
+post_upgrade = ["echo bad luck >&2; false", "echo never >>$R/hook"]
+pre_upgrade = ""
+[package.tool.host."`+me+`"]
+user = true
+post_upgrade = "echo here >'`+w.dir+`/here'"
+pre_upgrade = ""
+`)
+	old := "#!/bin/sh\necho tool 1.0.0\n"
+	for _, h := range []string{"a", "b", "c", "d", "fresh", "fail"} {
+		w.host(h, "alpine", "", "", "x86_64", "")
+		if h != "fresh" {
+			w.write("hosts/"+h+"/usr/local/bin/tool", old)
+		}
+	}
+	w.host("deb", "debian", "", "deb", "x86_64", "tool 1.0\n")
+	w.write("hosts/fail/bin/mv", "#!/bin/sh\necho disk full >&2; exit 1\n")
+
+	w.has(w.run(0, "--test", "--host", "a", "tool"), "would first run: echo", "would then run: echo \"$AS post1", "would then run: echo \"$AS post2")
+	w.has(w.run(1, "--host", "a,root@b,c,d,fresh,fail,deb", "tool"),
+		`c alpine amd64 tool FAILED: not upgraded, pre_upgrade failed at "echo stop here >&2; exit 3": stop here`,
+		`d alpine amd64 tool FAILED: updated 1.0.0 -> 2.0.0 (tar) in /usr/local/bin, but post_upgrade failed at "echo bad luck >&2; false": bad luck`,
+		"fail alpine amd64 tool FAILED: installing tool in /usr/local/bin: disk full", "note: pre_upgrade had already run; post_upgrade did not",
+		"4 ok, 3 failed")
+	for h, want := range map[string]string{
+		"a":     "ann pre tool 1.0.0\nmike post1 tool version 2.0.0\nmike post2\n",
+		"b":     "ann pre tool 1.0.0\nmike special\n",
+		"c":     "one\n",
+		"d":     "",
+		"fresh": "",
+		"fail":  "ann pre tool 1.0.0\n",
+	} {
+		if got := w.read("hosts/" + h + "/hook"); got != want {
+			t.Errorf("%s: got %q, want %q", h, got, want)
+		}
+	}
+	if got := w.read("hosts/deb/hook"); !strings.HasPrefix(got, "ann pre") || !strings.HasSuffix(got, "mike post2\n") {
+		t.Errorf("deb: got %q", got)
+	}
+	if w.read("hosts/c/usr/local/bin/tool") != old {
+		t.Error("upgraded although pre_upgrade failed")
+	}
+	w.has(w.run(0, "--host", "a,b", "tool"), "up to date", "2 ok")
+
+	// This machine goes by its own name too.
+	w.write(".local/bin/tool", old)
+	w.has(w.run(0, "--arch", "amd64", "--stdlib", "gnu", "tool"), "updated 1.0.0 -> 2.0.0 (tar) in "+w.dir+"/.local/bin")
+	if w.read("here") != "here\n" {
+		t.Error("settings for this machine were not used")
+	}
+}
+
 func TestOtherSystems(t *testing.T) {
 	w := newWorld(t)
 	w.write(".config/repo-package/config.toml", "[package.tool]\nrepo = \"o/tool\"\npost_upgrade = 'echo \"$AS\" >>\"$R/hook\"'\npost_upgrade_user = \"mike\"\n")
@@ -559,7 +629,7 @@ func TestManPageIsComplete(t *testing.T) {
 	}
 	for _, v := range []any{config.Package{}, config.Host{}} {
 		for i := range reflect.TypeOf(v).NumField() {
-			if s := reflect.TypeOf(v).Field(i).Tag.Get("toml"); !strings.Contains(page, "\n.B "+s+"\n") {
+			if s := reflect.TypeOf(v).Field(i).Tag.Get("toml"); s != "" && !strings.Contains(page, "\n.B "+s+"\n") {
 				t.Errorf("setting %s is missing", s)
 			}
 		}

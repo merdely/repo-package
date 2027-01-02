@@ -222,7 +222,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		if err != nil {
 			return bad(err)
 		}
-		t.User = (t.User || o.user) && !o.noUser
 		f, err := newForge(t.Forge)
 		if err != nil {
 			return bad(fmt.Errorf("%s: %w", p, err))
@@ -259,7 +258,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		// Root and user installs log in differently, so each has its own connection,
 		// made when the first package needs it.
 		logins := map[bool]*login{}
+		names := hostNames(name)
 		for _, it := range items {
+			it.target = it.target.On(names)
+			it.target.User = (it.target.User || o.user) && !o.noUser
 			l := logins[it.target.User]
 			if l == nil {
 				l = &login{}
@@ -316,11 +318,30 @@ func dash(s string) string {
 	return s
 }
 
+// hostNames lists the names the config may use for a host: as given to --host,
+// then without the user. This machine is also known by its own name.
+func hostNames(name string) []string {
+	names := []string{name}
+	if i := strings.LastIndex(name, "@"); i >= 0 {
+		names = append(names, name[i+1:])
+	}
+	if name == host.Local {
+		if h, err := os.Hostname(); err == nil {
+			short, _, _ := strings.Cut(h, ".")
+			names = append(names, h, short)
+		}
+	}
+	return names
+}
+
 // overrides combines the config's host entry with the command line, which wins.
 func overrides(o options, cfg *config.Config, name string) host.Overrides {
-	c, ok := cfg.Host[name]
-	if !ok {
-		c = cfg.Host[name[strings.LastIndex(name, "@")+1:]]
+	var c config.Host
+	for _, n := range hostNames(name) {
+		var ok bool
+		if c, ok = cfg.Host[n]; ok {
+			break
+		}
 	}
 	v := host.Overrides{Arch: c.Arch, Libc: c.Stdlib}
 	if o.arch != "" {

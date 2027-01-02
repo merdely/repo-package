@@ -14,14 +14,23 @@
 # user           = true          always install like --user: no root, in ~/.local/bin of the
 #                                user you log in as, ignoring dest; --no-user overrides it
 # release_search = "regex"       use the newest release whose whole tag matches
-# post_upgrade   = "command"     shell command to run on the host after an upgrade; not
-#                                run for a first install or when already up to date
-# post_upgrade_user = "name"     run it as this user (default: root, or with --user the
+# pre_upgrade    = "command"     shell command to run on the host right before an upgrade;
+#                                if it fails, the host is not upgraded
+# post_upgrade   = "command"     the same, right after an upgrade. Neither runs for a first
+#                                install or when already up to date
+#                  ["command1", "command2"]  run several in order, until one fails
+# pre_upgrade_user  = "name"
+# post_upgrade_user = "name"     run them as this user (default: root, or with --user the
 #                                user you log in as). Needed for per-user services.
 #
 # {ARCH}, {SYSTEM} and {STDLIB} work in regex and srcbin.
 # An entry whose regex names a tar or zip file uses that file even on hosts that
 # could use a deb or rpm. Remove the regex to prefer native packages.
+#
+# [package.NAME.host.HOST]   other settings for this package on one host, named as given to
+#                  --host: anything above but repo and release_search. Settings left out
+#                  are those of the package; "" turns a command off. Quote a name that
+#                  has dots: [package.NAME.host."a.example.com"]
 #
 # [host.NAME]      overrides detection for one host, named as given to --host
 # arch   = "amd64|arm64"
@@ -52,6 +61,9 @@ repo = 'atuinsh/atuin'
 # post_upgrade = 'atuin daemon restart'
 # post_upgrade_user = 'yourname'
 regex = '/atuin-{ARCH}-unknown-{SYSTEM}-{STDLIB}\.tar\.gz$'
+# One host may need something else:
+# [package.atuin.host.tarvos]
+# post_upgrade = ['command1', 'command2']
 
 [package.logseq]
 repo = 'logseq/logseq'
