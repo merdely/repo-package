@@ -21,6 +21,9 @@
 # version_args   = "version"     what makes the program print its version (default:
 #                                --version)
 #
+# default_hosts  = ["host1", "host2"]   install on these hosts when there is no --host
+#                                (default: this machine). "localhost", or the machine's
+#                                own name, is the machine you run repo-package on
 # dest           = "/dir"        directory for binaries (default: /usr/local/bin)
 # user           = true          always install like --user: no root, in ~/.local/bin of the
 #                                user you log in as, ignoring dest; --no-user overrides it
@@ -39,8 +42,8 @@
 # could use a deb or rpm. Remove the regex to prefer native packages.
 #
 # [package.NAME.host.HOST]   other settings for this package on one host, named as given to
-#                  --host: anything above but repo and release_search. Settings left out
-#                  are those of the package; "" turns a command off. Quote a name that
+#                  --host: anything above but repo, release_search and default_hosts.
+#                  Settings left out are those of the package; "" turns a command off. Quote a name that
 #                  has dots: [package.NAME.host."a.example.com"]
 #
 # [host.HOST]      overrides what is detected on one host, for all packages

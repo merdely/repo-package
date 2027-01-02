@@ -29,7 +29,7 @@ owner/repo (GitHub) or a name from the config. Codeberg and any Gitea or Forgejo
 site work too: codeberg.org/owner/repo, git.example.com/owner/repo.
 
   --host HOSTS       install on these hosts as root over ssh; repeatable
-                     (default: this machine, using sudo)
+                     (default: default_hosts in the config, or this machine, using sudo)
   --force            download and install even when up to date or newer
   --test             print what would happen, change nothing
   --dest DIR         directory for binaries (default /usr/local/bin)
@@ -75,7 +75,7 @@ func main() {
 }
 
 type options struct {
-	hosts, packages                             list
+	hosts, packages                             list // no hosts: not given
 	force, test, user, noUser, verbose, version bool
 	dest, arch, libc, config                    string
 	kind                                        match.Kind
@@ -136,9 +136,6 @@ func parse(args []string) (options, error) {
 	if hostGiven && len(o.hosts) == 0 {
 		return o, errors.New("--host is empty") // an unset variable must not mean this machine
 	}
-	if !hostGiven {
-		o.hosts = list{host.Local}
-	}
 	o.hosts, o.packages = unique(o.hosts), unique(o.packages)
 	if o.arch != "" {
 		if _, err := match.ParseArch(o.arch); err != nil {
@@ -183,6 +180,7 @@ type login struct {
 
 type item struct {
 	target config.Target
+	hosts  map[string]bool // by hostKey
 	rel    forge.Release
 	err    error
 }
@@ -219,6 +217,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 
 	// Check every package before touching any host.
 	var items []item
+	var hosts list // all hosts of all packages, as first named
+	known := map[string]bool{}
 	var forges []forge.Forge
 	for _, p := range o.packages {
 		t, err := cfg.Resolve(p)
@@ -229,7 +229,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		if err != nil {
 			return bad(fmt.Errorf("%s: %w", p, err))
 		}
-		items, forges = append(items, item{target: t}), append(forges, f)
+		want := o.hosts
+		if want == nil {
+			want = list(t.DefaultHosts)
+		}
+		if len(want) == 0 {
+			want = list{host.Local}
+		}
+		on := map[string]bool{}
+		for _, h := range want {
+			k := hostKey(h)
+			on[k] = true
+			if !known[k] {
+				known[k] = true
+				hosts = append(hosts, h)
+			}
+		}
+		items, forges = append(items, item{target: t, hosts: on}), append(forges, f)
 	}
 	// A short path: ssh sockets have a length limit.
 	dir, err := os.MkdirTemp("/tmp", "repo-package-")
@@ -250,11 +266,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 
 	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, Force: o.force, Test: o.test}
 	width := 0
-	for _, h := range o.hosts {
+	for _, h := range hosts {
 		width = max(width, len(h))
 	}
 	good, failed := 0, 0
-	for _, name := range o.hosts {
+	for _, name := range hosts {
 		if ctx.Err() != nil {
 			break
 		}
@@ -263,6 +279,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		logins := map[bool]*login{}
 		names := hostNames(name)
 		for _, it := range items {
+			if !it.hosts[hostKey(name)] {
+				continue
+			}
 			it.target = it.target.On(names)
 			it.target.User = (it.target.User || o.user) && !o.noUser
 			l := logins[it.target.User]
@@ -322,19 +341,24 @@ func dash(s string) string {
 }
 
 // hostNames lists the names the config may use for a host: as given to --host,
-// then without the user. This machine is also known by its own name.
+// then without the user. This machine goes by any of its names.
 func hostNames(name string) []string {
 	names := []string{name}
 	if i := strings.LastIndex(name, "@"); i >= 0 {
 		names = append(names, name[i+1:])
 	}
-	if name == host.Local {
-		if h, err := os.Hostname(); err == nil {
-			short, _, _ := strings.Cut(h, ".")
-			names = append(names, h, short)
-		}
+	if host.IsSelf(name) {
+		names = append(append(names, host.SelfNames()...), host.Local)
 	}
 	return names
+}
+
+// hostKey is the same for all names of this machine, so that it is used once.
+func hostKey(name string) string {
+	if host.IsSelf(name) {
+		return host.Local
+	}
+	return name
 }
 
 // overrides combines the config's host entry with the command line, which wins.

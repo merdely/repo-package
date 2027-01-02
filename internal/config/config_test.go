@@ -100,6 +100,7 @@ func TestLoadRejects(t *testing.T) {
 		"[package.a]\npost_upgrade = ['x', '']", "[package.a]\npost_upgrade = ['x', 3]", "[package.a]\npre_upgrade_user = 'mike'",
 		"[package.a.host.h]\nrepo = 'b/c'", "[package.a.host.h]\nrelease_search = 'x'", "[package.a.host.h]\nregx = 'x'", "[package.a.host.h]\ndest = 'x'",
 		"[package.a.host.h.host.i]\nbin = 'x'", "[package.a]\nhost = 'x'",
+		"[package.a]\ndefault_hosts = 'x,y'", "[package.a]\ndefault_hosts = ['-x']", "[package.a.host.h]\ndefault_hosts = 'x'",
 	} {
 		if _, err := load(t, s); err == nil {
 			t.Errorf("accepted %q", s)

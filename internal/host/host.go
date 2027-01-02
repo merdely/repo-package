@@ -19,6 +19,30 @@ import (
 // Local is the host name that means this machine.
 const Local = "localhost"
 
+// IsSelf reports whether name means this machine: localhost or its own host name,
+// in full or up to the first dot. A name with a user, like root@NAME, asks for ssh.
+func IsSelf(name string) bool {
+	for _, n := range append(SelfNames(), Local) {
+		if strings.EqualFold(name, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// SelfNames returns the host name of this machine, in full and up to the first dot.
+func SelfNames() []string {
+	h, err := os.Hostname()
+	if err != nil || h == "" {
+		return nil
+	}
+	short, _, _ := strings.Cut(h, ".")
+	if short == "" {
+		return []string{h}
+	}
+	return []string{h, short}
+}
+
 // Host is a machine to install on.
 type Host struct {
 	Name    string    // as the user gave it
@@ -41,7 +65,7 @@ type Info struct {
 // dir must be a short private directory for sockets.
 func Open(ctx context.Context, name, dir string, asUser bool) (*Host, error) {
 	h := &Host{Name: name, root: !asUser}
-	if name == Local {
+	if IsSelf(name) {
 		return h, nil
 	}
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\n") {

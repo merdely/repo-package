@@ -27,6 +27,8 @@ type Package struct {
 	// User asks for an install in the login user's ~/.local/bin, without root.
 	User          bool   `toml:"user"`
 	ReleaseSearch string `toml:"release_search"`
+	// DefaultHosts are used when the command line names no hosts.
+	DefaultHosts Strings `toml:"default_hosts"`
 	// VersionArgs make the program print its version, instead of --version.
 	VersionArgs string `toml:"version_args"`
 	// Shell commands to run on the host around an upgrade, in order.
@@ -121,7 +123,7 @@ func (c *Config) decodeHosts(md toml.MetaData) error {
 		hosts := map[string]Package{}
 		for h, p := range e.Host {
 			set := func(key string) bool { return md.IsDefined("package", name, "host", h, key) }
-			for _, key := range []string{"repo", "release_search", "host"} {
+			for _, key := range []string{"repo", "release_search", "default_hosts", "host"} {
 				if set(key) {
 					return fmt.Errorf("package %q, host %q: %s cannot differ per host", name, h, key)
 				}
@@ -204,6 +206,11 @@ func (e Package) validate() error {
 			if strings.TrimSpace(cmd) == "" {
 				return fmt.Errorf("%s has an empty command", h.key)
 			}
+		}
+	}
+	for _, h := range e.DefaultHosts {
+		if h == "" || strings.HasPrefix(h, "-") || strings.ContainsAny(h, ", \t\n") {
+			return fmt.Errorf("default_hosts: bad host name %q; write several as [\"a\", \"b\"]", h)
 		}
 	}
 	seen := map[string]bool{}

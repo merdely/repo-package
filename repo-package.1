@@ -60,7 +60,14 @@ Options may also follow the repos.
 .BI \-\-host " HOST" \fR[,\fIHOST\fR...]
 Install on these hosts, as root over ssh.
 Can be given more than once.
-The default is this machine.
+The default is
+.B default_hosts
+in the configuration file, or else this machine.
+.B localhost
+and this machine's own name, in full or up to the first dot, stand for this machine, which
+needs no ssh.
+.BI root@ NAME
+uses ssh in any case.
 .TP
 .B \-\-force
 Download and install even when the host is up to date.

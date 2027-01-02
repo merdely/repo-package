@@ -339,6 +339,57 @@ func TestUserInConfig(t *testing.T) {
 	w.has(w.run(1, "-d", "--host", "b", "mine"), "deb packages need root and cannot be a user install (see --no-user)")
 }
 
+func TestDefaultHosts(t *testing.T) {
+	w := newWorld(t)
+	me, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.write(".config/repo-package/config.toml", `
+[package.one]
+repo = "o/tool"
+bin = "tool"
+default_hosts = ["a", "b"]
+[package.two]
+repo = "o/two"
+default_hosts = ["b", "c"]
+[package.here]
+repo = "o/tool"
+bin = "tool"
+user = true
+default_hosts = ["`+me+`", "localhost"]
+[package.here.host.localhost]
+post_upgrade = "echo ran >'`+w.dir+`/ran'"
+`)
+	for _, h := range []string{"a", "b", "c"} {
+		w.host(h, "debian", "", "deb", "x86_64", "")
+	}
+	// Each package goes to its own hosts, with one connection per host.
+	out := w.run(0, "one", "two")
+	w.has(out, "a debian amd64 tool installed", "b debian amd64 tool installed", "b debian amd64 two", "c debian amd64 two", "4 ok, 0 failed")
+	if strings.Count(w.read("log"), "root@b connect") != 1 {
+		t.Errorf("connections:\n%s", w.read("log"))
+	}
+	// --host overrides the list.
+	w.has(w.run(0, "--host", "c", "one"), "c debian amd64 tool", "1 ok, 0 failed")
+
+	// This machine by its own name: no ssh, and only once.
+	w.write("log", "")
+	w.write(".local/bin/tool", "#!/bin/sh\necho tool 1.0.0\n")
+	local := []string{"--arch", "amd64", "--stdlib", "gnu"}
+	w.has(w.run(0, append(local, "here")...), "updated 1.0.0 -> 2.0.0 (tar) in "+w.dir+"/.local/bin", "1 ok, 0 failed")
+	if w.read("ran") != "ran\n" {
+		t.Error("settings for localhost not used for this machine's own name")
+	}
+	w.has(w.run(0, append(local, "--host", strings.ToUpper(me)+",localhost", "here")...), "up to date (2.0.0)", "1 ok, 0 failed")
+	w.has(w.run(0, append(local, "--user", "--host", "localhost", "one")...), "up to date (2.0.0)", "1 ok, 0 failed")
+	if w.read("log") != "" {
+		t.Errorf("used ssh for this machine:\n%s", w.read("log"))
+	}
+	// A user in front asks for ssh.
+	w.has(w.run(1, "--host", "root@"+me, "one"), "Connection refused")
+}
+
 func TestManPages(t *testing.T) {
 	w := newWorld(t)
 	page := ".TH TOOL 1\nversion two\n"

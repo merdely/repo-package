@@ -23,7 +23,9 @@ status is 1.
 
 - Your ssh key must let you in as `root@HOST`, or as yourself with `--user`. Nothing
   extra is installed on the hosts.
-- Without `--host` it installs on this machine, using `sudo` (or `doas`) when needed.
+- On the machine you run it on, it uses no ssh, but `sudo` (or `doas`) when needed. That is
+  the default without `--host`, and also for `--host localhost` and the machine's own name.
+  `--host root@NAME` does use ssh, even to itself.
 - Hosts can run Linux, macOS, FreeBSD or OpenBSD on amd64 or arm64. Packages are for
   Linux only; the others get a binary.
 
@@ -60,7 +62,7 @@ repo-package can then update itself:
 
 | Option | Meaning |
 |---|---|
-| `--host HOST[,HOST...]` | install on these hosts, as root over ssh; can be given more than once (default: this machine) |
+| `--host HOST[,HOST...]` | install on these hosts, as root over ssh; can be given more than once (default: `default_hosts` in the config, or else this machine) |
 | `--test` | show what would happen, change nothing |
 | `--force` | install even when up to date; also replaces a newer version |
 | `--dest DIR` | directory for binaries, instead of `/usr/local/bin` or what the config says |
@@ -110,6 +112,7 @@ They go in a table `[package.NAME]`, where `NAME` is what you type. All are opti
 | `srcbin` | regular expression for the whole name of the program inside a tarball or zip; with several, of the first one | same as `bin` |
 | `pkgname` | name the package manager uses | the repo name in lower case |
 | `version_args` | arguments that make the program print its version | `"--version"` |
+| `default_hosts` | host, or a list, to install on when there is no `--host` | this machine |
 | `dest` | directory for binaries | `"/usr/local/bin"` |
 | `user` | `true`: always install like `--user`, ignoring `dest` | `false` |
 | `pre_upgrade` | shell command, or a list, to run on the host right before an upgrade | none |
@@ -168,6 +171,18 @@ To always install a program like `--user` does, set that in its entry:
 then gets two ssh logins, one as root and one as you. Changing the setting does not remove
 a copy that is already installed in the other place.
 
+### Default hosts
+
+To always install a program on the same hosts, list them:
+
+    [package.atuin]
+    repo = "atuinsh/atuin"
+    default_hosts = ["mercury", "tarvos"]
+
+`repo-package atuin` then goes to both, and `--host` overrides the list: `--host localhost`
+installs on this machine only. The list can name the machine you run it on, so the same
+config works on all of them. With several packages in one run, each goes to its own hosts.
+
 ### Commands around an upgrade
 
 To run commands on the host around an upgrade, for example to restart a service:
@@ -199,7 +214,7 @@ package, and `""` turns a command off:
     [package.atuin.host.tarvos]
     post_upgrade = ["command1", "command2"]
 
-Everything but `repo` and `release_search` can be set this way. The name is the one given to
+Everything but `repo`, `release_search` and `default_hosts` can be set this way. The name is the one given to
 `--host`; quote it if it has dots, as in `[package.atuin.host."tarvos.example.com"]`. When
 you run repo-package on tarvos itself, its own host name works too.
 

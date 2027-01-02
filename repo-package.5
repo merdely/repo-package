@@ -116,6 +116,13 @@ Default:
 .BR \(dq\-\-version\(dq .
 .SS Where to install
 .TP
+.B default_hosts
+The host, or a list of hosts, to install on when the command line has no
+.BR \-\-host .
+.B \(dqlocalhost\(dq
+or this machine's own name stands for this machine, which needs no ssh.
+Default: this machine.
+.TP
 .B dest
 The directory for binaries.
 Packages decide themselves where their files go.
@@ -177,7 +184,7 @@ is the name given to
 .BR \-\-host ,
 in quotes if it has dots; for this machine, its own name works too.
 All settings but
-.BR repo " and " release_search
+.BR repo ", " release_search " and " default_hosts
 can be given.
 Those left out are the same as for the package, and an empty string turns a command off.
 .SS Placeholders
@@ -260,6 +267,16 @@ post_upgrade_user = \(dqyourname\(dq
 
 [package.atuin.host.tarvos]
 post_upgrade = [\(dqatuin daemon restart\(dq, \(dq~/.local/bin/sync_home\(dq]
+.fi
+.RE
+.PP
+Always install on the same hosts:
+.PP
+.RS
+.nf
+[package.chezmoi]
+repo = \(dqtwpayne/chezmoi\(dq
+default_hosts = [\(dqmercury\(dq, \(dqtarvos\(dq]
 .fi
 .RE
 .PP
