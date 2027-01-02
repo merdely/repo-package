@@ -1,0 +1,295 @@
+.TH REPO-PACKAGE 1 2027-01-02 "repo-package" "User Commands"
+.SH NAME
+repo-package \- install programs from the releases of git repos, here or over ssh
+.SH SYNOPSIS
+.B repo-package
+.RI [ options ]
+.RB [ \-\-host
+.IR HOST [, HOST ...]]\&
+.IR REPO ...
+.SH DESCRIPTION
+.B repo-package
+installs the latest release of each
+.I REPO
+on this machine, or on other machines over ssh.
+Each host gets the file that suits it:
+the deb on Debian and Ubuntu, the rpm on Fedora and RHEL, the pacman package on Arch,
+and their relatives.
+On other systems, or when the release has no such package, it gets a binary from a
+tarball, zip, plain executable or AppImage, in
+.IR /usr/local/bin .
+.PP
+Hosts that already have the latest version are skipped without downloading anything.
+Files are downloaded once to this machine and copied to the hosts, so the hosts need no
+internet access, except for other packages that a package depends on.
+Downloads are checked against the checksum the site publishes; if there is none, a note
+says so.
+If one host fails, the others still go ahead.
+.PP
+Hosts can run Linux, macOS, FreeBSD or OpenBSD on amd64 or arm64.
+Your ssh key must let you in as root, or as yourself with
+.BR \-\-user .
+On this machine,
+.BR sudo (8)
+or
+.BR doas (1)
+is used when needed.
+.PP
+.I REPO
+is one of:
+.TP
+.IR owner / repo ", github.com/" owner / repo
+a repo on GitHub
+.TP
+.RI codeberg.org/ owner / repo
+a repo on Codeberg
+.TP
+.IR host [: port ]/ owner / repo
+a repo on any Gitea or Forgejo site over https
+.TP
+.I name
+an entry in the configuration file; without one,
+.IR name / name
+on GitHub
+.PP
+Only public repos are supported.
+.SH OPTIONS
+Options may also follow the repos.
+.TP
+.BI \-\-host " HOST" \fR[,\fIHOST\fR...]
+Install on these hosts, as root over ssh.
+Can be given more than once.
+The default is this machine.
+.TP
+.B \-\-force
+Download and install even when the host is up to date.
+Also replaces a newer version.
+.TP
+.B \-\-test
+Print what would happen and change nothing.
+.TP
+.BI \-\-dest " DIR"
+Put binaries in
+.I DIR
+instead of
+.IR /usr/local/bin .
+.TP
+.B \-\-user
+Work without root: log in as your usual ssh user (or
+.IR USER @ HOST )
+and put a binary in that user's
+.IR ~/.local/bin .
+.TP
+.BI \-\-arch " ARCH"
+Use
+.B amd64
+or
+.B arm64
+instead of detecting it.
+.TP
+.BI \-\-stdlib " LIB"
+Use
+.B gnu
+or
+.B musl
+instead of detecting it.
+.TP
+.BR \-c ", " \-\-config " \fIFILE\fR"
+Read this configuration file.
+.TP
+.BR \-v ", " \-\-verbose
+Show the output of the commands that are run.
+.TP
+.B \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Print a short help text.
+.PP
+These use one type of file only:
+.TP
+.BR \-d ", " \-\-deb
+a deb package
+.TP
+.BR \-r ", " \-\-rpm
+an rpm package
+.TP
+.BR \-p ", " \-\-pacman
+a pacman package
+.TP
+.BR \-t ", " \-\-tar
+a tarball
+.TP
+.BR \-z ", " \-\-zip
+a zip file
+.TP
+.BR \-x ", " \-\-executable
+a plain executable
+.TP
+.BR \-a ", " \-\-appimage
+an AppImage
+.SH CONFIGURATION
+Most repos need no configuration.
+The file is in TOML format.
+A table
+.BI \%[package. NAME ]
+describes a program;
+.I NAME
+is what you type as
+.IR REPO .
+All settings are optional:
+.TP
+.B repo
+The repo, such as
+.B \(dqowner/repo\(dq
+or
+.BR \(dqcodeberg.org/owner/repo\(dq .
+Default:
+.IR NAME / NAME
+on GitHub.
+.TP
+.B bin
+The file name of the installed program.
+Default: the name of the repo.
+A list installs several programs from one tarball or zip.
+The first is the main one: its version decides whether a host is up to date.
+If one of the others is missing there, all are installed again.
+.TP
+.B srcbin
+A regular expression for the name of the (first) program inside the archive.
+Default: the same as
+.BR bin .
+.TP
+.B pkgname
+The name the package manager uses.
+Default: the name of the repo.
+.TP
+.B regex
+A regular expression for the release file to use, matched against its URL.
+If it names a tarball or zip, that is used even on hosts that could use a package.
+.TP
+.B type
+Always use this type of file:
+.BR deb ", " rpm ", " pacman ", " tar ", " zip ", " executable " or " appimage .
+.TP
+.B dest
+The directory for binaries.
+.TP
+.B release_search
+Use the newest release whose whole tag matches this regular expression.
+.TP
+.B post_upgrade
+A shell command to run on the host after an upgrade, for example to restart a service.
+It does not run for a first install or when the host is up to date.
+If it fails, the host counts as failed, although the upgrade is done.
+.TP
+.B post_upgrade_user
+The user that runs
+.BR post_upgrade .
+Default: root, or the login user with
+.BR \-\-user .
+.PP
+In
+.B regex
+and
+.BR srcbin ,
+.BR {ARCH} ", " {SYSTEM} " and " {STDLIB}
+stand for the usual names of the host's architecture, system and C library.
+.PP
+A table
+.BI [host. NAME ]
+overrides what is detected on one host, named as given to
+.BR \-\-host :
+.TP
+.B arch
+.BR \(dqamd64\(dq " or " \(dqarm64\(dq
+.TP
+.B stdlib
+.BR \(dqgnu\(dq " or " \(dqmusl\(dq
+.SH MAN PAGES
+Man pages in a tarball or zip are installed along with the binary, in
+.I share/man
+next to its
+.I bin
+directory:
+.IR /usr/local/share/man ,
+or
+.I ~/.local/share/man
+with
+.BR \-\-user .
+.BR man (1)
+finds them there when the
+.I bin
+directory is in your
+.BR PATH .
+On OpenBSD they go to
+.IR /usr/local/man ,
+and with
+.B \-\-user
+you need to set
+.BR MANPATH .
+A directory that is not called
+.I bin
+or
+.I sbin
+gets no man pages.
+.SH ENVIRONMENT
+.TP
+.B GITHUB_TOKEN
+Raises GitHub's limit of 60 requests an hour.
+Each repo takes one request per run, however many hosts there are.
+.SH FILES
+.TP
+.I ~/.config/repo-package/config.toml
+The default configuration file.
+.SH EXIT STATUS
+.TP
+.B 0
+Everything went well.
+.TP
+.B 1
+Something failed on at least one host.
+.TP
+.B 2
+Wrong usage or a bad configuration file.
+.SH EXAMPLES
+Install chezmoi on three hosts:
+.PP
+.RS
+.nf
+repo-package \-\-host host1,host2 \-\-host host3 twpayne/chezmoi
+.fi
+.RE
+.PP
+See what would happen first:
+.PP
+.RS
+.nf
+repo-package \-\-test \-\-host host1 twpayne/chezmoi
+.fi
+.RE
+.PP
+Install in your home directory on this machine:
+.PP
+.RS
+.nf
+repo-package \-\-user twpayne/chezmoi
+.fi
+.RE
+.PP
+A configuration entry that installs several programs:
+.PP
+.RS
+.nf
+[package.age]
+repo = \(dqFiloSottile/age\(dq
+bin = [\(dqage\(dq, \(dqage\-keygen\(dq, \(dqage\-inspect\(dq]
+.fi
+.RE
+.SH NOTES
+The version of a binary comes from running it with
+.BR \-\-version .
+Programs that do not support that are installed again on every run.
+.SH SEE ALSO
+.BR ssh (1),
+.BR ssh_config (5)

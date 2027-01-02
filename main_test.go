@@ -11,10 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"repo-package/internal/config"
 	"repo-package/internal/forge"
 )
 
@@ -509,6 +512,27 @@ func TestOtherSystems(t *testing.T) {
 		}
 		if got := w.read("hosts/" + c[0] + "/hook"); got != "mike\n" {
 			t.Errorf("%s: post_upgrade: %q", c[0], got)
+		}
+	}
+}
+
+// The man page must keep up with the options and settings.
+func TestManPageIsComplete(t *testing.T) {
+	b, err := os.ReadFile("repo-package.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	for _, o := range regexp.MustCompile(`(?m)(?:^ +|, +)(--?[a-z]+)`).FindAllStringSubmatch(usage, -1) {
+		if !regexp.MustCompile(`(?m)^\.B.*` + regexp.QuoteMeta(strings.ReplaceAll(o[1], "-", `\-`)) + `\b`).MatchString(page) {
+			t.Errorf("option %s is missing", o[1])
+		}
+	}
+	for _, v := range []any{config.Package{}, config.Host{}} {
+		for i := range reflect.TypeOf(v).NumField() {
+			if s := reflect.TypeOf(v).Field(i).Tag.Get("toml"); !strings.Contains(page, "\n.B "+s+"\n") {
+				t.Errorf("setting %s is missing", s)
+			}
 		}
 	}
 }

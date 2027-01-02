@@ -1,12 +1,15 @@
 # make            build ./repo-package
 # make check      check formatting, vet and run all tests
-# make install    install into $(PREFIX)/bin (run make first, then sudo make install)
+# make install    install into $(PREFIX)/bin, with the man page (run make first, then
+#                 sudo make install)
 # make dist       build release archives and checksums in dist/release/
 # make clean      remove what make built
 
 GO      ?= go
 PREFIX  ?= /usr/local
 DESTDIR ?=
+# OpenBSD has its man pages elsewhere.
+MANDIR  ?= $(PREFIX)/$(if $(filter OpenBSD,$(shell uname -s)),man,share/man)
 
 VERSION := $(shell sed -n 's/^const version = "\(.*\)"$$/\1/p' version.go)
 SOURCES := go.mod go.sum $(wildcard *.go internal/*/*.go)
@@ -41,20 +44,22 @@ fmt:
 install: repo-package
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 repo-package "$(DESTDIR)$(PREFIX)/bin/repo-package"
+	install -d "$(DESTDIR)$(MANDIR)/man1"
+	install -m 644 repo-package.1 "$(DESTDIR)$(MANDIR)/man1/repo-package.1"
 
 uninstall:
-	rm -f "$(DESTDIR)$(PREFIX)/bin/repo-package"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/repo-package" "$(DESTDIR)$(MANDIR)/man1/repo-package.1"
 
 # The file names follow the pattern repo-package itself looks for. dist/release
 # holds only files to publish: the release workflow uploads everything in it.
 dist: $(DIST)
 	cd dist/release && sha256sum $(notdir $(DIST)) > repo-package_$(VERSION)_checksums.txt
 
-dist/release/repo-package_$(VERSION)_%.tar.gz: $(SOURCES) README.md config.example.toml
+dist/release/repo-package_$(VERSION)_%.tar.gz: $(SOURCES) repo-package.1 README.md config.example.toml
 	mkdir -p dist/release dist/build/$*
 	GOOS=$(word 1,$(subst _, ,$*)) GOARCH=$(word 2,$(subst _, ,$*)) $(BUILD) -o dist/build/$*/repo-package .
-	cp README.md config.example.toml dist/build/$*/
-	tar -C dist/build/$* -czf $@ repo-package README.md config.example.toml
+	cp repo-package.1 README.md config.example.toml dist/build/$*/
+	tar -C dist/build/$* -czf $@ repo-package repo-package.1 README.md config.example.toml
 
 version:
 	@echo $(VERSION)

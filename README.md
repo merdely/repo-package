@@ -36,7 +36,7 @@ the BSDs).
 
 ## Releases
 
-Pushing a tag like `v0.9.8` runs `.forgejo/workflows/build-release.yml`. It tests, builds
+Pushing a tag like `v1.0.0` runs `.forgejo/workflows/build-release.yml`. It tests, builds
 for Linux (amd64, arm64), macOS (amd64, arm64), FreeBSD (amd64) and OpenBSD (amd64), and
 publishes the release. The tag must match the version in `version.go`. `make dist` builds
 the same files in `dist/release/`.
@@ -55,7 +55,8 @@ repo-package can then update itself:
 
 ## Options
 
-`repo-package --help` lists them all. The most useful:
+`repo-package --help` lists them all, and `man repo-package` explains them. The
+most useful:
 
 | Option | Meaning |
 |---|---|
