@@ -48,6 +48,33 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestUnpack(t *testing.T) {
+	d := t.TempDir()
+	plain, out := filepath.Join(d, "p"), filepath.Join(d, "out")
+	body := strings.Repeat("program text\n", 5000)
+	_ = os.WriteFile(plain, []byte(body), 0o600)
+	for tool, ext := range map[string]string{"gzip": "gz", "bzip2": "bz2", "xz": "xz", "zstd": "zst"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Logf("no %s here", tool)
+			continue
+		}
+		b, err := exec.Command(tool, "-c", plain).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(d, "a_linux_amd64."+ext)
+		_ = os.WriteFile(file, b, 0o600)
+		err = unpack(file, out)
+		if got, _ := os.ReadFile(out); err != nil || string(got) != body {
+			t.Errorf("%s: %d bytes, %v", ext, len(got), err)
+		}
+		_ = os.WriteFile(file, b[:len(b)-6], 0o600)
+		if unpack(file, out) == nil {
+			t.Errorf("%s: a damaged file was accepted", ext)
+		}
+	}
+}
+
 type member struct {
 	name, body string
 	mode       int64

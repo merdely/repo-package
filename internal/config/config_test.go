@@ -119,8 +119,8 @@ func TestExampleLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Package) != 18 {
-		t.Errorf("got %d packages, want 18", len(c.Package))
+	if len(c.Package) != 19 {
+		t.Errorf("got %d packages, want 19", len(c.Package))
 	}
 	g, err := c.Resolve("vlogscli")
 	if err != nil || g.Slug() != "VictoriaMetrics/VictoriaLogs" || g.Bin != "vlogscli-prod" {

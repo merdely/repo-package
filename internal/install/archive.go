@@ -170,7 +170,7 @@ func walk(archive string, kind match.Kind, fn func(entry, io.Reader) (bool, erro
 	if err != nil {
 		return err
 	}
-	defer done()
+	defer func() { _ = done() }() // stopping early is not an error
 	t := tar.NewReader(r)
 	for {
 		h, err := t.Next()
@@ -189,8 +189,10 @@ func walk(archive string, kind match.Kind, fn func(entry, io.Reader) (bool, erro
 	}
 }
 
-func decompress(f *os.File, name string) (io.Reader, func(), error) {
-	none := func() {}
+// decompress returns a reader and a function to call at the end, which reports
+// damage that the reader could not.
+func decompress(f *os.File, name string) (io.Reader, func() error, error) {
+	none := func() error { return nil }
 	switch {
 	case strings.HasSuffix(name, "gz"):
 		r, err := gzip.NewReader(f)
@@ -205,8 +207,30 @@ func decompress(f *os.File, name string) (io.Reader, func(), error) {
 	return f, none, nil
 }
 
+// unpack writes the decompressed content of a single compressed file to out.
+func unpack(file, out string) error {
+	in, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
+	if err != nil {
+		return err
+	}
+	r, done, err := decompress(in, strings.ToLower(file))
+	if err == nil {
+		_, err = io.Copy(f, r)
+		err = errors.Join(err, done())
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("unpacking %s: %w", filepath.Base(file), err)
+	}
+	return nil
+}
+
 // pipe decompresses with a program on this machine: Go has no xz or zstd.
-func pipe(f *os.File, tool string) (io.Reader, func(), error) {
+func pipe(f *os.File, tool string) (io.Reader, func() error, error) {
 	cmd := exec.Command(tool, "-dc")
 	cmd.Stdin = f
 	r, err := cmd.StdoutPipe()
@@ -216,5 +240,11 @@ func pipe(f *os.File, tool string) (io.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("this archive needs the %s program here: %w", tool, err)
 	}
-	return r, func() { r.Close(); _ = cmd.Wait() }, nil
+	return r, func() error {
+		r.Close()
+		if err := cmd.Wait(); err != nil {
+			return fmt.Errorf("%s: %w", tool, err)
+		}
+		return nil
+	}, nil
 }

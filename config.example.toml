@@ -13,6 +13,8 @@
 # dest           = "/dir"        directory for binaries (default: /usr/local/bin)
 # user           = true          always install like --user: no root, in ~/.local/bin of the
 #                                user you log in as, ignoring dest; --no-user overrides it
+# version_args   = "version"     what makes the program print its version (default:
+#                                --version)
 # release_search = "regex"       use the newest release whose whole tag matches
 # pre_upgrade    = "command"     shell command to run on the host right before an upgrade;
 #                                if it fails, the host is not upgraded
@@ -78,6 +80,10 @@ type = 'appimage'
 repo = 'netbirdio/netbird'
 regex = '/netbird_[0-9.-]+_{SYSTEM}_{ARCH}.tar.gz'
 dest = '/usr/local/sbin'
+
+[package.restic]
+repo = 'restic/restic'
+version_args = 'version'
 
 [package.shfmt]
 repo = 'mvdan/sh'

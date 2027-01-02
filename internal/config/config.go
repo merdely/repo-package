@@ -27,6 +27,8 @@ type Package struct {
 	// User asks for an install in the login user's ~/.local/bin, without root.
 	User          bool   `toml:"user"`
 	ReleaseSearch string `toml:"release_search"`
+	// VersionArgs make the program print its version, instead of --version.
+	VersionArgs string `toml:"version_args"`
 	// Shell commands to run on the host around an upgrade, in order.
 	PreUpgrade      Strings `toml:"pre_upgrade"`
 	PreUpgradeUser  string  `toml:"pre_upgrade_user"`

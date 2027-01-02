@@ -417,6 +417,10 @@ func (j *job) binary(info host.Info) (string, error) {
 	}
 	target := path.Join(dest, j.t.Bin)
 	q := host.Quote(target)
+	versionArgs := strings.Fields(j.t.VersionArgs)
+	if len(versionArgs) == 0 {
+		versionArgs = []string{"--version"}
+	}
 	out, err := j.h.Run(j.ctx, `d=`+host.Quote(dest)+`
 set -- `+quoteAll(j.t.Extra)+`
 for n; do
@@ -428,7 +432,7 @@ f=`+q+`
 if [ -d "$f" ]; then printf 'rp:dir %s\n' `+host.Quote(j.t.Bin)+`
 elif [ -e "$f" ]; then echo rp:exists
   t=; command -v timeout >/dev/null 2>&1 && t="timeout 5"
-  v=$($t "$f" --version </dev/null 2>&1) && printf '%s\n' "$v" | head -n 20
+  v=$($t "$f" `+quoteAll(versionArgs)+` </dev/null 2>&1) && printf '%s\n' "$v" | head -n 20
 fi
 exit 0`)
 	if err != nil {
@@ -448,6 +452,8 @@ exit 0`)
 	if exists {
 		if old = inOutputRE.FindString(out); old == "" {
 			old = "unknown version"
+			j.note("%q shows no version, so this is installed on every run; version_args in the config can change that",
+				j.t.Bin+" "+strings.Join(versionArgs, " "))
 		}
 	}
 	add := "" // what is added to a main program that is up to date
@@ -504,6 +510,13 @@ exit 0`)
 			}
 			j.told[j.asset.URL] = true
 			j.note("the archive has more programs, which bin in the config can list: %s", strings.Join(others, ", "))
+		}
+	}
+	if j.kind == match.Exec && match.Compressed.MatchString(j.asset.Name) {
+		j.n++
+		locals[0] = filepath.Join(j.Dir, fmt.Sprintf("bin-%d", j.n))
+		if err := unpack(local, locals[0]); err != nil {
+			return "", err
 		}
 	}
 	dir, remove, err := j.h.TempDir(j.ctx)

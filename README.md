@@ -10,7 +10,7 @@ others over ssh. Each host gets the file that suits it:
 | Debian, Ubuntu and relatives | the deb, installed with `apt-get` |
 | Fedora, RHEL and relatives | the rpm, installed with `dnf` |
 | Arch and relatives | the pacman package, installed with `pacman` |
-| anything else, or no such package in the release | a binary from a tarball, zip, plain executable or AppImage, in `/usr/local/bin` |
+| anything else, or no such package in the release | a binary from a tarball, zip, plain executable (also compressed, like `tool_linux_amd64.bz2`) or AppImage, in `/usr/local/bin` |
 
 Hosts that already have the latest version are skipped without downloading anything.
 Files are downloaded once to this machine and copied over ssh, so the hosts need no
@@ -129,7 +129,14 @@ Everything but `repo` and `release_search` can be set this way. The name is the 
 you run repo-package on tarvos itself, its own host name works too.
 
 A binary's version comes from running it with `--version`. Programs that do not support
-that are installed again on every run.
+that are installed again on every run, with a note. If a program has another way to show its
+version, set it:
+
+    [package.restic]
+    version_args = "version"
+
+Files compressed with xz or zstd need the `xz` or `zstd` program on the machine where you
+run repo-package. Others need nothing.
 
 Man pages in a tarball or zip are installed along with the binary, in `share/man` next to
 its `bin` directory: `/usr/local/share/man`, or `~/.local/share/man` with `--user`. `man`

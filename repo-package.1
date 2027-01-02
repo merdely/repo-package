@@ -16,7 +16,8 @@ Each host gets the file that suits it:
 the deb on Debian and Ubuntu, the rpm on Fedora and RHEL, the pacman package on Arch,
 and their relatives.
 On other systems, or when the release has no such package, it gets a binary from a
-tarball, zip, plain executable or AppImage, in
+tarball, zip, plain executable (also compressed with gzip, bzip2, xz or zstd)
+or AppImage, in
 .IR /usr/local/bin .
 .PP
 Hosts that already have the latest version are skipped without downloading anything.
@@ -128,7 +129,7 @@ a tarball
 a zip file
 .TP
 .BR \-x ", " \-\-executable
-a plain executable
+a plain executable, compressed or not
 .TP
 .BR \-a ", " \-\-appimage
 an AppImage
@@ -188,6 +189,12 @@ ignoring
 .BR dest .
 .B \-\-no\-user
 overrides it.
+.TP
+.B version_args
+The arguments that make the program print its version, such as
+.BR version .
+Default:
+.BR \-\-version .
 .TP
 .B release_search
 Use the newest release whose whole tag matches this regular expression.
@@ -338,7 +345,16 @@ post_upgrade = [\(dqcommand1\(dq, \(dqcommand2\(dq]
 .SH NOTES
 The version of a binary comes from running it with
 .BR \-\-version .
-Programs that do not support that are installed again on every run.
+Programs that do not support that are installed again on every run, unless
+.B version_args
+says how to ask them.
+.PP
+Files compressed with xz or zstd need
+.BR xz (1)
+or
+.BR zstd (1)
+on the machine that runs
+.BR repo-package .
 .SH SEE ALSO
 .BR ssh (1),
 .BR ssh_config (5)

@@ -158,6 +158,9 @@ func wordRE(alternatives string) *regexp.Regexp {
 	return regexp.MustCompile(`(^|[^a-z0-9])(` + alternatives + `)([^a-z0-9]|$)`)
 }
 
+// Compressed matches the extension of a single compressed file.
+var Compressed = regexp.MustCompile(`(?i)\.(gz|bz2|xz|zst)$`)
+
 var (
 	anyArch = wordRE(`amd64|x86_64|x64|arm64|aarch64`)
 	muslRE  = wordRE(`musl`)
@@ -191,8 +194,9 @@ func kindOf(name string) (Kind, bool) {
 	case has(".appimage"):
 		return AppImage, true
 	}
-	// A bare executable has no extension: its last dotted part names the
+	// A bare executable, perhaps compressed, has no other extension: its last dotted part names the
 	// architecture (tool-linux-amd64, tool_v1.2.0_linux_amd64).
+	n = Compressed.ReplaceAllString(n, "")
 	last := n[strings.LastIndex(n, ".")+1:]
 	if anyArch.MatchString(last) && !notFile.MatchString(n) {
 		return Exec, true
@@ -310,8 +314,15 @@ func narrow(c []File, k Kind, q Query) (File, Kind, error) {
 	c = prefer(c, func(n string) bool { return matchesName(n, q.Names) })
 	c = prefer(c, own.MatchString)
 	c = prefer(c, func(n string) bool { return !other.MatchString(n) })
-	// The same archive in several compressions: take the most portable one.
-	for _, ext := range []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"} {
+	// The same file in several compressions: take the most portable one.
+	exts := []string{".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"}
+	if k == Exec {
+		if plain := filter(c, func(n string) bool { return !Compressed.MatchString(n) }); len(plain) == 1 && sameStem(c) {
+			c = plain
+		}
+		exts = []string{".gz", ".bz2", ".xz"}
+	}
+	for _, ext := range exts {
 		if one := filter(c, func(n string) bool { return strings.HasSuffix(n, ext) }); len(one) == 1 && sameStem(c) {
 			c = one
 			break
@@ -329,9 +340,13 @@ func narrow(c []File, k Kind, q Query) (File, Kind, error) {
 
 var tarExt = regexp.MustCompile(`(?i)\.(tar(\.[a-z0-9]+)?|tgz|tbz2|txz)$`)
 
+func stem(name string) string {
+	return Compressed.ReplaceAllString(tarExt.ReplaceAllString(name, ""), "")
+}
+
 func sameStem(files []File) bool {
 	for _, f := range files {
-		if tarExt.ReplaceAllString(f.Name, "") != tarExt.ReplaceAllString(files[0].Name, "") {
+		if stem(f.Name) != stem(files[0].Name) {
 			return false
 		}
 	}

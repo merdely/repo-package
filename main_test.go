@@ -526,6 +526,27 @@ post_upgrade_user = "nobody2"
 	}
 }
 
+func TestCompressedProgram(t *testing.T) {
+	w := newWorld(t)
+	w.write(".config/repo-package/config.toml", "[package.restic]\nrepo = \"o/restic\"\nversion_args = \"version\"\n[package.plain]\nrepo = \"o/restic\"\n")
+	prog := "#!/bin/sh\n[ \"$*\" = version ] || exit 1\necho restic 2.0.0 compiled with go1.25.1\n"
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	_, _ = z.Write([]byte(prog))
+	z.Close()
+	w.assets = nil
+	w.asset("restic_2.0.0_linux_amd64.gz", b.String())
+	w.asset("restic_2.0.0_windows_amd64.zip", "zip")
+	w.host("a", "alpine", "", "", "x86_64", "")
+	w.write("hosts/a/usr/local/bin/restic", strings.Replace(prog, "2.0.0", "1.0.0", 1))
+	w.has(w.run(0, "--host", "a", "restic"), "updated 1.0.0 -> 2.0.0 (executable) in /usr/local/bin")
+	if w.read("hosts/a/usr/local/bin/restic") != prog {
+		t.Error("not unpacked")
+	}
+	w.has(w.run(0, "--host", "a", "restic"), "up to date (2.0.0)")
+	w.has(w.run(0, "--host", "a", "plain"), `"restic --version" shows no version, so this is installed on every run`)
+}
+
 func TestCommandsPerHost(t *testing.T) {
 	w := newWorld(t)
 	me, err := os.Hostname()
