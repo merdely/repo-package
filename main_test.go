@@ -19,6 +19,7 @@ import (
 
 	"repo-package/internal/config"
 	"repo-package/internal/forge"
+	"repo-package/internal/match"
 )
 
 // The fake ssh runs each script here, with a directory per host standing in
@@ -636,23 +637,66 @@ func TestOtherSystems(t *testing.T) {
 	}
 }
 
-// The man page must keep up with the options and settings.
-func TestManPageIsComplete(t *testing.T) {
-	b, err := os.ReadFile("repo-package.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := string(b)
-	for _, o := range regexp.MustCompile(`(?m)(?:^ +|, +)(--?[a-z-]+)`).FindAllStringSubmatch(usage, -1) {
-		if !regexp.MustCompile(`(?m)^\.B.*` + regexp.QuoteMeta(strings.ReplaceAll(o[1], "-", `\-`)) + `\b`).MatchString(page) {
-			t.Errorf("option %s is missing", o[1])
+// The documents must keep up with the program and with each other.
+func TestDocuments(t *testing.T) {
+	docs := map[string]string{}
+	for _, f := range []string{"README.md", "config.example.toml", "repo-package.1", "repo-package.5"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
 		}
+		docs[f] = string(b)
+	}
+	need := func(file, what, pattern string) {
+		if !regexp.MustCompile(`(?m)` + pattern).MatchString(docs[file]) {
+			t.Errorf("%s does not explain %s", file, what)
+		}
+	}
+	options := regexp.MustCompile(`(?m)(?:^ +|, +)(--?[a-z-]+)`).FindAllStringSubmatch(usage, -1)
+	if len(options) < 20 {
+		t.Errorf("found only %d options", len(options))
+	}
+	for _, o := range options {
+		need("repo-package.1", o[1], `^\.B.*`+regexp.QuoteMeta(strings.ReplaceAll(o[1], "-", `\-`))+`\b`)
+		need("README.md", o[1], "^\\|.*`"+o[1]+"[ `].*\\|")
 	}
 	for _, v := range []any{config.Package{}, config.Host{}} {
 		for i := range reflect.TypeOf(v).NumField() {
-			if s := reflect.TypeOf(v).Field(i).Tag.Get("toml"); s != "" && !strings.Contains(page, "\n.B "+s+"\n") {
-				t.Errorf("setting %s is missing", s)
+			s := reflect.TypeOf(v).Field(i).Tag.Get("toml")
+			if s == "" {
+				continue
 			}
+			need("repo-package.5", s, `^\.B `+s+`$`)
+			need("README.md", s, "^\\| `"+s+"` \\|")
+			if s == "host" {
+				need("config.example.toml", s, `^# \[package\.NAME\.host\.HOST\]`)
+			} else {
+				need("config.example.toml", s, `^# `+s+` +=`)
+			}
+		}
+	}
+	for _, k := range append([]match.Kind{match.Deb, match.RPM, match.Pacman}, match.BinaryKinds...) {
+		need("repo-package.5", "type "+string(k), `^\.B `+string(k)+`$`)
+		need("README.md", "type "+string(k), "^(The types are|type for).*`"+string(k)+"`")
+		need("config.example.toml", "type "+string(k), `^# .*\b`+string(k)+`\b`)
+	}
+
+	// Every example must be a valid config.
+	examples := regexp.MustCompile(`(?m)^    \[(?:.*\n(?:    .*\n|\n    )*)`).FindAllString(docs["README.md"], -1)
+	unescape := strings.NewReplacer(`\(dq`, `"`, `\(aq`, `'`, `\-`, `-`, `\e`, `\`)
+	for _, m := range regexp.MustCompile(`(?s)\.nf\n(.*?)\.fi`).FindAllStringSubmatch(docs["repo-package.5"], -1) {
+		examples = append(examples, unescape.Replace(m[1]))
+	}
+	if len(examples) < 11 {
+		t.Errorf("found only %d examples", len(examples))
+	}
+	for _, e := range examples {
+		file := filepath.Join(t.TempDir(), "c.toml")
+		if err := os.WriteFile(file, []byte(e), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(file, true); err != nil {
+			t.Errorf("%v in this example:\n%s", err, e)
 		}
 	}
 }

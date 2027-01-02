@@ -73,7 +73,8 @@ Print what would happen and change nothing.
 Put binaries in
 .I DIR
 instead of
-.IR /usr/local/bin .
+.I /usr/local/bin
+or what the configuration file says.
 .TP
 .B \-\-user
 Work without root: log in as your usual ssh user (or
@@ -100,7 +101,8 @@ or
 instead of detecting it.
 .TP
 .BR \-c ", " \-\-config " \fIFILE\fR"
-Read this configuration file.
+Read this configuration file instead of
+.IR ~/.config/repo-package/config.toml .
 .TP
 .BR \-v ", " \-\-verbose
 Show the output of the commands that are run.
@@ -129,125 +131,16 @@ a tarball
 a zip file
 .TP
 .BR \-x ", " \-\-executable
-a plain executable, compressed or not
+a plain executable, also compressed, like
+.I tool_linux_amd64.bz2
 .TP
 .BR \-a ", " \-\-appimage
 an AppImage
 .SH CONFIGURATION
 Most repos need no configuration.
-The file is in TOML format.
-A table
-.BI \%[package. NAME ]
-describes a program;
-.I NAME
-is what you type as
-.IR REPO .
-All settings are optional:
-.TP
-.B repo
-The repo, such as
-.B \(dqowner/repo\(dq
-or
-.BR \(dqcodeberg.org/owner/repo\(dq .
-Default:
-.IR NAME / NAME
-on GitHub.
-.TP
-.B bin
-The file name of the installed program.
-Default: the name of the repo.
-A list installs several programs from one tarball or zip.
-The first is the main one: its version decides whether a host is up to date.
-If one of the others is missing there, all are installed again.
-.TP
-.B srcbin
-A regular expression for the name of the (first) program inside the archive.
-Default: the same as
-.BR bin .
-.TP
-.B pkgname
-The name the package manager uses.
-Default: the name of the repo.
-.TP
-.B regex
-A regular expression for the release file to use, matched against its URL.
-If it names a tarball or zip, that is used even on hosts that could use a package.
-.TP
-.B type
-Always use this type of file:
-.BR deb ", " rpm ", " pacman ", " tar ", " zip ", " executable " or " appimage .
-.TP
-.B dest
-The directory for binaries.
-.TP
-.B user
-If
-.BR true ,
-always install as with
-.BR \-\-user ,
-ignoring
-.BR dest .
-.B \-\-no\-user
-overrides it.
-.TP
-.B version_args
-The arguments that make the program print its version, such as
-.BR version .
-Default:
-.BR \-\-version .
-.TP
-.B release_search
-Use the newest release whose whole tag matches this regular expression.
-.TP
-.B pre_upgrade
-A shell command to run on the host right before an upgrade, or a list of them.
-A list runs in order, each command in a shell of its own, until one fails.
-If one fails, the host is not upgraded.
-It does not run for a first install or when the host is up to date.
-.TP
-.B post_upgrade
-The same, right after an upgrade, for example to restart a service.
-If it fails, the host counts as failed, although the upgrade is done.
-If the upgrade itself fails, it does not run.
-.TP
-.B pre_upgrade_user
-The user that runs
-.BR pre_upgrade .
-Default: root, or the login user in a user install.
-.TP
-.B post_upgrade_user
-The same for
-.BR post_upgrade .
-.TP
-.B host
-Settings for this package on one host, as a table
-.BI \%[package. NAME .host. HOST ]\fR.
-.I HOST
-is the name given to
-.BR \-\-host ,
-in quotes if it has dots; for this machine, its own name works too.
-All settings but
-.BR repo " and " release_search
-can be given.
-Those left out are the same as for the package, and an empty string turns a command off.
-.PP
-In
-.B regex
-and
-.BR srcbin ,
-.BR {ARCH} ", " {SYSTEM} " and " {STDLIB}
-stand for the usual names of the host's architecture, system and C library.
-.PP
-A table
-.BI [host. NAME ]
-overrides what is detected on one host, named as given to
-.BR \-\-host :
-.TP
-.B arch
-.BR \(dqamd64\(dq " or " \(dqarm64\(dq
-.TP
-.B stdlib
-.BR \(dqgnu\(dq " or " \(dqmusl\(dq
+.BR repo-package (5)
+explains the configuration file, which can choose the release file, install several
+programs from one archive, run commands around an upgrade, and have settings for single hosts.
 .SH MAN PAGES
 Man pages in a tarball or zip are installed along with the binary, in
 .I share/man
@@ -283,7 +176,8 @@ Each repo takes one request per run, however many hosts there are.
 .SH FILES
 .TP
 .I ~/.config/repo-package/config.toml
-The default configuration file.
+The default configuration file; see
+.BR repo-package (5).
 .SH EXIT STATUS
 .TP
 .B 0
@@ -318,36 +212,12 @@ Install in your home directory on this machine:
 repo-package \-\-user twpayne/chezmoi
 .fi
 .RE
-.PP
-A configuration entry that installs several programs:
-.PP
-.RS
-.nf
-[package.age]
-repo = \(dqFiloSottile/age\(dq
-bin = [\(dqage\(dq, \(dqage\-keygen\(dq, \(dqage\-inspect\(dq]
-.fi
-.RE
-.PP
-Other commands for one host:
-.PP
-.RS
-.nf
-[package.atuin]
-repo = \(dqatuinsh/atuin\(dq
-post_upgrade = \(dqatuin daemon restart\(dq
-post_upgrade_user = \(dqyourname\(dq
-
-[package.atuin.host.tarvos]
-post_upgrade = [\(dqcommand1\(dq, \(dqcommand2\(dq]
-.fi
-.RE
 .SH NOTES
 The version of a binary comes from running it with
 .BR \-\-version .
 Programs that do not support that are installed again on every run, unless
 .B version_args
-says how to ask them.
+in the configuration file says how to ask them.
 .PP
 Files compressed with xz or zstd need
 .BR xz (1)
@@ -356,5 +226,6 @@ or
 on the machine that runs
 .BR repo-package .
 .SH SEE ALSO
+.BR repo-package (5),
 .BR ssh (1),
 .BR ssh_config (5)

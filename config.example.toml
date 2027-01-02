@@ -1,29 +1,38 @@
 # Example configuration. Copy to ~/.config/repo-package/config.toml.
+# "man 5 repo-package" and README.md explain the settings in more detail.
 #
 # [package.NAME]   NAME is what you type; it may stand for any repo
+#
 # repo           = "owner/repo"  default: NAME/NAME on GitHub; or "codeberg.org/owner/repo"
+# release_search = "regex"       use the newest release whose whole tag matches (default:
+#                                the latest release)
+# type           = "TYPE"        always use this type of file: deb, rpm, pacman, tar, zip,
+#                                executable or appimage. A single compressed program, like
+#                                tool_linux_amd64.bz2, is an executable. (default: the
+#                                host's own package, or else the first of the others)
+# regex          = "regex"       which release file to use, matched against its URL
+#
 # bin            = "file"        installed file name (default: the repo name)
 #                  ["file", "file2"]  install several programs from one tarball or zip;
 #                                the first is the main one, whose version counts
-# srcbin         = "regex"       name of the binary inside an archive (default: bin);
+# srcbin         = "regex"       name of the program inside a tarball or zip (default: bin);
 #                                with several, of the first one
 # pkgname        = "name"        name the package manager uses (default: the repo name)
-# regex          = "regex"       which release file to use, matched against its URL
-# type           = "deb|rpm|pacman|tar|zip|executable|appimage"   always use this type
+# version_args   = "version"     what makes the program print its version (default:
+#                                --version)
+#
 # dest           = "/dir"        directory for binaries (default: /usr/local/bin)
 # user           = true          always install like --user: no root, in ~/.local/bin of the
 #                                user you log in as, ignoring dest; --no-user overrides it
-# version_args   = "version"     what makes the program print its version (default:
-#                                --version)
-# release_search = "regex"       use the newest release whose whole tag matches
+#
 # pre_upgrade    = "command"     shell command to run on the host right before an upgrade;
 #                                if it fails, the host is not upgraded
 # post_upgrade   = "command"     the same, right after an upgrade. Neither runs for a first
 #                                install or when already up to date
 #                  ["command1", "command2"]  run several in order, until one fails
-# pre_upgrade_user  = "name"
-# post_upgrade_user = "name"     run them as this user (default: root, or with --user the
-#                                user you log in as). Needed for per-user services.
+# pre_upgrade_user  = "name"     run pre_upgrade as this user (default: root, or in a user
+#                                install the user you log in as)
+# post_upgrade_user = "name"     the same for post_upgrade. Needed for per-user services
 #
 # {ARCH}, {SYSTEM} and {STDLIB} work in regex and srcbin.
 # An entry whose regex names a tar or zip file uses that file even on hosts that
@@ -34,9 +43,9 @@
 #                  are those of the package; "" turns a command off. Quote a name that
 #                  has dots: [package.NAME.host."a.example.com"]
 #
-# [host.NAME]      overrides detection for one host, named as given to --host
-# arch   = "amd64|arm64"
-# stdlib = "gnu|musl"
+# [host.HOST]      overrides what is detected on one host, for all packages
+# arch   = "amd64"               or "arm64"
+# stdlib = "gnu"                 or "musl"
 
 [package.age]
 repo = 'FiloSottile/age'

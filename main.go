@@ -47,6 +47,9 @@ Use one type of file only:
   -d, --deb    -r, --rpm    -p, --pacman
   -t, --tar    -z, --zip    -x, --executable    -a, --appimage
 
+The manual pages repo-package(1) and repo-package(5) explain more; the second one is
+about the config file.
+
 GITHUB_TOKEN, when set, raises GitHub's limit on requests.
 Exit status: 0 all good, 1 something failed, 2 bad usage or config.
 `

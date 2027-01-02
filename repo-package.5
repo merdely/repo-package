@@ -1,0 +1,275 @@
+.TH REPO-PACKAGE 5 2027-01-02 "repo-package" "File Formats"
+.SH NAME
+repo-package \- configuration file of repo-package
+.SH SYNOPSIS
+.I ~/.config/repo-package/config.toml
+.SH DESCRIPTION
+This file tells
+.BR repo-package (1)
+about programs that need special treatment.
+Most need none, and the file is optional.
+It is in TOML format.
+An unknown setting is an error.
+.PP
+If several files of a release fit a host equally well,
+.B repo-package
+lists them and stops rather than guess; a
+.B regex
+in this file settles it.
+.PP
+Regular expressions are best written in single quotes, where a backslash needs no second one.
+.SH PACKAGE SETTINGS
+A table
+.BI \%[package. NAME ]
+describes a program;
+.I NAME
+is what you type as
+.IR REPO .
+The settings also apply when you type the repo itself.
+All are optional.
+.SS What to get
+.TP
+.B repo
+The repo, such as
+.BR \(dqowner/repo\(dq ,
+.B \(dqcodeberg.org/owner/repo\(dq
+or
+.BR \(dqgit.example.com/owner/repo\(dq .
+Default:
+.IR NAME / NAME
+on GitHub.
+.TP
+.B release_search
+Use the newest release whose whole tag matches this regular expression.
+Drafts and prereleases are skipped.
+Default: the latest release.
+.TP
+.B type
+Always use this type of file:
+.RS
+.TP 12
+.B deb
+a package for
+.BR apt-get (8)
+.TP
+.B rpm
+a package for
+.BR dnf (8)
+.TP
+.B pacman
+a package for
+.BR pacman (8)
+.TP
+.B tar
+a tarball, compressed or not
+.TP
+.B zip
+a zip file
+.TP
+.B executable
+the program itself; also compressed with gzip, bzip2, xz or zstd, like
+.I tool_linux_amd64.bz2
+.TP
+.B appimage
+an AppImage
+.RE
+.IP
+Default: the host's own kind of package, or else the first of the other types, in the order
+above, that the release has.
+.TP
+.B regex
+A regular expression for the release file to use.
+It is matched against any part of the file's URL, and case does not matter.
+If it names a tarball or zip, that is used even on hosts that could use a package.
+Default: the file is chosen by its name.
+.SS What to install
+.TP
+.B bin
+The file name of the installed program.
+A list installs several programs from one tarball or zip.
+The first is the main one: its version decides whether a host is up to date.
+If one of the others is missing there, all are installed again.
+A name that is not in the archive stops the install before anything changes.
+Packages ignore the list.
+Default: the name of the repo.
+.TP
+.B srcbin
+A regular expression for the whole name of the program inside a tarball or zip, if it
+differs from
+.BR bin .
+With several programs, it is for the first one.
+Default: the same as
+.BR bin .
+.TP
+.B pkgname
+The name the package manager uses.
+When it is set, an installed package that is newer than the release is left alone even
+before downloading.
+Default: the name of the repo in lower case.
+.TP
+.B version_args
+The arguments that make the program print its version, such as
+.BR \(dqversion\(dq .
+A program that shows no version is installed again on every run.
+Not used for packages.
+Default:
+.BR \(dq\-\-version\(dq .
+.SS Where to install
+.TP
+.B dest
+The directory for binaries.
+Packages decide themselves where their files go.
+.B \-\-dest
+overrides it.
+Default:
+.IR /usr/local/bin .
+.TP
+.B user
+If
+.BR true ,
+always install as with
+.BR \-\-user :
+without root, from a tarball, zip, executable or AppImage, in
+.I ~/.local/bin
+of the user you log in as, ignoring
+.BR dest .
+.B \-\-no\-user
+overrides it.
+Default:
+.BR false .
+.SS Commands around an upgrade
+.TP
+.B pre_upgrade
+A shell command to run on the host right before an upgrade, or a list of commands.
+A list runs in order, each command in a shell of its own, until one fails.
+If one fails, the host is not upgraded.
+It does not run for a first install or when the host is up to date.
+Each command has 2 minutes.
+Default: none.
+.TP
+.B pre_upgrade_user
+The user that runs
+.BR pre_upgrade .
+Default: root.
+In a user install, the login user always runs it.
+.TP
+.B post_upgrade
+The same as
+.BR pre_upgrade ,
+but right after an upgrade, for example to restart a service.
+If it fails, the host counts as failed, although the upgrade is done.
+If the upgrade itself fails, it does not run.
+Default: none.
+.TP
+.B post_upgrade_user
+The user that runs
+.BR post_upgrade ,
+with the same default.
+Per-user services need it.
+.SS Different settings on one host
+.TP
+.B host
+A table
+.BI \%[package. NAME .host. HOST ]
+holds settings for this package on one host.
+.I HOST
+is the name given to
+.BR \-\-host ,
+in quotes if it has dots; for this machine, its own name works too.
+All settings but
+.BR repo " and " release_search
+can be given.
+Those left out are the same as for the package, and an empty string turns a command off.
+.SS Placeholders
+.BR regex " and " srcbin
+can contain these, which match the usual names for what the host has:
+.TP
+.B {ARCH}
+the architecture, such as amd64 or x86_64
+.TP
+.B {SYSTEM}
+the system, such as linux, or darwin or macos
+.TP
+.B {STDLIB}
+the C library: gnu or glibc, or musl
+.SH HOST SETTINGS
+A table
+.BI \%[host. HOST ]
+overrides what is detected on one host, for all packages.
+.I HOST
+is the same as above.
+.TP
+.B arch
+.BR \(dqamd64\(dq " or " \(dqarm64\(dq .
+.B \-\-arch
+overrides it.
+.TP
+.B stdlib
+.BR \(dqgnu\(dq " or " \(dqmusl\(dq .
+.B \-\-stdlib
+overrides it.
+.SH FILES
+.TP
+.I ~/.config/repo-package/config.toml
+The default file;
+.B \-\-config
+names another one.
+.SH EXAMPLES
+Use one certain file of a release, and a program with an unusual name in it:
+.PP
+.RS
+.nf
+[package.alloy]
+repo = \(aqgrafana/alloy\(aq
+regex = \(aq/alloy\-{SYSTEM}\-{ARCH}\e.zip$\(aq
+srcbin = \(aqalloy\-{SYSTEM}\-{ARCH}\(aq
+dest = \(aq/usr/local/sbin\(aq
+.fi
+.RE
+.PP
+Install several programs in your home directory:
+.PP
+.RS
+.nf
+[package.age]
+repo = \(dqFiloSottile/age\(dq
+bin = [\(dqage\(dq, \(dqage\-keygen\(dq, \(dqage\-inspect\(dq]
+user = true
+.fi
+.RE
+.PP
+A program without
+.BR \-\-version :
+.PP
+.RS
+.nf
+[package.restic]
+repo = \(dqrestic/restic\(dq
+version_args = \(dqversion\(dq
+.fi
+.RE
+.PP
+Restart a service after an upgrade, and do more on one host:
+.PP
+.RS
+.nf
+[package.atuin]
+repo = \(dqatuinsh/atuin\(dq
+post_upgrade = \(dqatuin daemon restart\(dq
+post_upgrade_user = \(dqyourname\(dq
+
+[package.atuin.host.tarvos]
+post_upgrade = [\(dqatuin daemon restart\(dq, \(dq~/.local/bin/sync_home\(dq]
+.fi
+.RE
+.PP
+Correct what is detected on a host:
+.PP
+.RS
+.nf
+[host.\(dqbox.example.com\(dq]
+stdlib = \(dqmusl\(dq
+.fi
+.RE
+.SH SEE ALSO
+.BR repo-package (1)

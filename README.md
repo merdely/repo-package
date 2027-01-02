@@ -15,8 +15,9 @@ others over ssh. Each host gets the file that suits it:
 Hosts that already have the latest version are skipped without downloading anything.
 Files are downloaded once to this machine and copied over ssh, so the hosts need no
 internet access. (If a package needs other packages, the host must be able to get those
-from its own repositories.) Downloads are checked against the checksum the site publishes; if it has none, you get a note. If one host fails, the
-others still go ahead, and the exit status is 1.
+from its own repositories.) Downloads are checked against the checksum the site publishes;
+if it has none, you get a note. If one host fails, the others still go ahead, and the exit
+status is 1.
 
 ## Requirements
 
@@ -55,16 +56,34 @@ repo-package can then update itself:
 
 ## Options
 
-`repo-package --help` lists them all, and `man repo-package` explains them. The
-most useful:
+`man repo-package` explains them too, and `repo-package --help` lists them.
 
 | Option | Meaning |
 |---|---|
+| `--host HOST[,HOST...]` | install on these hosts, as root over ssh; can be given more than once (default: this machine) |
 | `--test` | show what would happen, change nothing |
 | `--force` | install even when up to date; also replaces a newer version |
-| `-d` `-r` `-p` `-t` `-z` `-x` `-a` | use only a deb, rpm, pacman package, tarball, zip, executable or AppImage |
+| `--dest DIR` | directory for binaries, instead of `/usr/local/bin` or what the config says |
 | `--user` | no root: log in as your usual ssh user (or `USER@HOST`) and put a binary in that user's `~/.local/bin` |
 | `--no-user` | install as root even if the config says `user = true` |
+| `--arch ARCH` | use `amd64` or `arm64` instead of detecting it |
+| `--stdlib LIB` | use `gnu` or `musl` instead of detecting it |
+| `-c`, `--config FILE` | read this config file instead of `~/.config/repo-package/config.toml` |
+| `-v`, `--verbose` | show the output of the commands that are run |
+| `--version` | print the version |
+| `-h`, `--help` | print a short help text |
+
+These use one type of file only:
+
+| Option | Type |
+|---|---|
+| `-d`, `--deb` | deb package |
+| `-r`, `--rpm` | rpm package |
+| `-p`, `--pacman` | pacman package |
+| `-t`, `--tar` | tarball |
+| `-z`, `--zip` | zip file |
+| `-x`, `--executable` | plain executable, also compressed, like `tool_linux_amd64.bz2` |
+| `-a`, `--appimage` | AppImage |
 
 Set `GITHUB_TOKEN` if you reach GitHub's limit of 60 requests an hour. Each package
 takes one request per run, however many hosts there are.
@@ -72,9 +91,58 @@ takes one request per run, however many hosts there are.
 ## Configuration
 
 Most repos need none. When a repo names its files unusually, add an entry to
-`~/.config/repo-package/config.toml`. [config.example.toml](config.example.toml)
-explains every setting. If several files fit equally well, repo-package lists them and
-stops rather than guess; a `regex` in the config settles it.
+`~/.config/repo-package/config.toml`. [config.example.toml](config.example.toml) has
+entries to copy, and `man 5 repo-package` explains the settings too. If several files fit
+equally well, repo-package lists them and stops rather than guess; a `regex` in the config
+settles it.
+
+### Settings for a package
+
+They go in a table `[package.NAME]`, where `NAME` is what you type. All are optional.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `repo` | the repo, like `"owner/repo"` or `"codeberg.org/owner/repo"` | `NAME/NAME` on GitHub |
+| `release_search` | use the newest release whose whole tag matches this regular expression; drafts and prereleases are skipped | the latest release |
+| `type` | always use this type of file (see below) | the host's own package, or else the first of the other types that the release has |
+| `regex` | regular expression for the release file to use, matched against any part of its URL | chosen by file name |
+| `bin` | file name of the installed program, or a list of several from one tarball or zip | the repo name |
+| `srcbin` | regular expression for the whole name of the program inside a tarball or zip; with several, of the first one | same as `bin` |
+| `pkgname` | name the package manager uses | the repo name in lower case |
+| `version_args` | arguments that make the program print its version | `"--version"` |
+| `dest` | directory for binaries | `"/usr/local/bin"` |
+| `user` | `true`: always install like `--user`, ignoring `dest` | `false` |
+| `pre_upgrade` | shell command, or a list, to run on the host right before an upgrade | none |
+| `pre_upgrade_user` | user that runs `pre_upgrade` | root |
+| `post_upgrade` | shell command, or a list, to run on the host right after an upgrade | none |
+| `post_upgrade_user` | user that runs `post_upgrade` | root |
+| `host` | tables `[package.NAME.host.HOST]` with other settings on one host (see below) | none |
+
+The types are `deb`, `rpm`, `pacman`, `tar`, `zip`, `executable` and `appimage`. There is no
+type for a single compressed program like `tool_linux_amd64.bz2`: it is an `executable`.
+
+`regex` and `srcbin` can contain `{ARCH}`, `{SYSTEM}` and `{STDLIB}`, which match the usual
+names for the host's architecture (amd64, x86_64), system (linux; darwin, macos) and C
+library (gnu, glibc; musl). A `regex` for a tarball or zip is used even on hosts that could
+use a package.
+
+    [package.alloy]
+    repo = 'grafana/alloy'
+    regex = '/alloy-{SYSTEM}-{ARCH}\.zip$'
+    srcbin = 'alloy-{SYSTEM}-{ARCH}'
+    dest = '/usr/local/sbin'
+
+### Settings for a host
+
+They go in a table `[host.HOST]` and override what is detected there, for all packages.
+`--arch` and `--stdlib` override them in turn.
+
+| Setting | Meaning |
+|---|---|
+| `arch` | `"amd64"` or `"arm64"` |
+| `stdlib` | `"gnu"` or `"musl"` |
+
+### Several programs
 
 To install several programs from one tarball or zip, list them:
 
@@ -88,6 +156,8 @@ archive stops the install before anything changes. Compiled programs in the arch
 are not listed are mentioned in a note. Hosts that get a deb, rpm or pacman package ignore
 the list.
 
+### User installs
+
 To always install a program like `--user` does, set that in its entry:
 
     [package.age]
@@ -97,6 +167,8 @@ To always install a program like `--user` does, set that in its entry:
 `--no-user` overrides it for one run. One run can mix both kinds of install; each host
 then gets two ssh logins, one as root and one as you. Changing the setting does not remove
 a copy that is already installed in the other place.
+
+### Commands around an upgrade
 
 To run commands on the host around an upgrade, for example to restart a service:
 
@@ -108,7 +180,8 @@ To run commands on the host around an upgrade, for example to restart a service:
 
 Each is one command or a list. A list runs in order, each command in a shell of its own,
 and stops at the first one that fails. They run as root unless `pre_upgrade_user` or
-`post_upgrade_user` is set (in a user install, as the user you log in as). They do not run
+`post_upgrade_user` is set (in a user install, always as the user you log in as). Each has
+2 minutes. They do not run
 for a first install or when the host is already up to date.
 
 - `pre_upgrade` runs at the last moment, when the new files are already on the host. If it
@@ -117,6 +190,8 @@ for a first install or when the host is already up to date.
   a service that `pre_upgrade` stopped is then still stopped.
 - If `post_upgrade` fails, the host counts as failed even though the upgrade is done; fix
   the cause and use `--force` to run it all again.
+
+### Different settings on one host
 
 A host can have its own settings for a package. What you leave out stays as it is for the
 package, and `""` turns a command off:
@@ -128,12 +203,17 @@ Everything but `repo` and `release_search` can be set this way. The name is the 
 `--host`; quote it if it has dots, as in `[package.atuin.host."tarvos.example.com"]`. When
 you run repo-package on tarvos itself, its own host name works too.
 
+### Versions
+
 A binary's version comes from running it with `--version`. Programs that do not support
 that are installed again on every run, with a note. If a program has another way to show its
 version, set it:
 
     [package.restic]
+    repo = "restic/restic"
     version_args = "version"
+
+## Good to know
 
 Files compressed with xz or zstd need the `xz` or `zstd` program on the machine where you
 run repo-package. Others need nothing.
