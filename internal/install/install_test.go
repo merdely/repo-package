@@ -70,7 +70,7 @@ func writeTar(t *testing.T, path string, ms []member) {
 	}
 }
 
-func TestExtractBinary(t *testing.T) {
+func TestExtract(t *testing.T) {
 	d := t.TempDir()
 	tgz, out := filepath.Join(d, "a.tar.gz"), filepath.Join(d, "out")
 	writeTar(t, tgz, []member{
@@ -79,7 +79,7 @@ func TestExtractBinary(t *testing.T) {
 	check := func(archive string, k match.Kind, pattern, want string) {
 		t.Helper()
 		os.Remove(out)
-		err := ExtractBinary(archive, k, pattern, out)
+		_, err := extract(archive, k, []wanted{{pattern, "set srcbin", out}})
 		b, _ := os.ReadFile(out)
 		if string(b) != want || (err == nil) != (want != "") {
 			t.Errorf("%s %s: got %q, %v", filepath.Base(archive), pattern, b, err)
@@ -107,7 +107,21 @@ func TestExtractBinary(t *testing.T) {
 	zw.Close()
 	zf.Close()
 	check(filepath.Join(d, "a.zip"), match.Zip, "alloy-linux-(amd64|x64)", "zipped")
-	if err := ExtractBinary(tgz, match.Tar, "missing", out); !strings.Contains(err.Error(), "srcbin") {
+	if _, err := extract(tgz, match.Tar, []wanted{{"missing", "set srcbin", out}}); !strings.Contains(err.Error(), "set srcbin") {
 		t.Error(err)
+	}
+
+	// Several programs at once, and the ones not asked for.
+	many, out2 := filepath.Join(d, "many.tar.gz"), filepath.Join(d, "out2")
+	writeTar(t, many, []member{{"a/age", "\x7fELF1", 0o755}, {"a/LICENSE", "l", 0o644}, {"a/age-keygen", "\x7fELF2", 0o755},
+		{"a/age-inspect", "\x7fELF3", 0o755}, {"a/libx.so.1", "\x7fELF4", 0o755}, {"a/install.sh", "#!/bin/sh", 0o755}})
+	others, err := extract(many, match.Tar, []wanted{{"age-keygen", "", out2}, {"age", "", out}})
+	b1, _ := os.ReadFile(out)
+	b2, _ := os.ReadFile(out2)
+	if err != nil || string(b1) != "\x7fELF1" || string(b2) != "\x7fELF2" || strings.Join(others, " ") != "age-inspect" {
+		t.Errorf("%q %q %v %v", b1, b2, others, err)
+	}
+	if _, err := extract(many, match.Tar, []wanted{{"age", "", out}, {"ag.", "", out2}}); err == nil {
+		t.Error("one file used for two programs")
 	}
 }

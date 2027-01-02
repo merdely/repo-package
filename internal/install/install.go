@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type Installer struct {
 	Test  bool
 
 	files map[string]string // URL to local path
+	told  map[string]bool   // URLs whose other programs were mentioned
 	n     int
 }
 
@@ -73,6 +75,13 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 		kinds = append([]match.Kind{info.Native}, match.BinaryKinds...)
 	default:
 		kinds = match.BinaryKinds
+	}
+	if len(t.Extra) > 0 {
+		// Only archives hold several programs.
+		kinds = slices.DeleteFunc(slices.Clone(kinds), func(k match.Kind) bool { return k == match.Exec || k == match.AppImage })
+		if len(kinds) == 0 {
+			return Result{}, fmt.Errorf("bin lists several programs, but type %s has only one", forced)
+		}
 	}
 
 	var files []match.File
@@ -278,9 +287,11 @@ func (j *job) pkg() (string, error) {
 	if now != version {
 		return "", fmt.Errorf("the package manager reported success, but %s is at %q instead of %s", name, now, version)
 	}
-	stale := path.Join(DefaultDest, j.t.Bin)
-	if _, err := j.h.Run(j.ctx, "[ -e "+host.Quote(stale)+" ]"); err == nil {
-		j.note("%s also exists and may be run instead of the packaged one", stale)
+	for _, name := range j.bins() {
+		stale := path.Join(DefaultDest, name)
+		if _, err := j.h.Run(j.ctx, "[ -e "+host.Quote(stale)+" ]"); err == nil {
+			j.note("%s also exists and may be run instead of the packaged one", stale)
+		}
 	}
 	return j.did(old, now), nil
 }
@@ -338,6 +349,17 @@ exit $rc`)
 
 // Binaries.
 
+// bins returns all programs to install, the main one first.
+func (j *job) bins() []string { return append([]string{j.t.Bin}, j.t.Extra...) }
+
+func quoteAll(names []string) string {
+	var q []string
+	for _, n := range names {
+		q = append(q, host.Quote(n))
+	}
+	return strings.Join(q, " ")
+}
+
 // dest is the directory for binaries.
 func (j *job) dest(info host.Info) string {
 	switch {
@@ -358,8 +380,15 @@ func (j *job) binary(info host.Info) (string, error) {
 	}
 	target := path.Join(dest, j.t.Bin)
 	q := host.Quote(target)
-	out, err := j.h.Run(j.ctx, `f=`+q+`
-if [ -d "$f" ]; then echo rp:dir
+	out, err := j.h.Run(j.ctx, `d=`+host.Quote(dest)+`
+set -- `+quoteAll(j.t.Extra)+`
+for n; do
+  if [ -d "$d/$n" ]; then printf 'rp:dir %s\n' "$n"
+  elif [ ! -e "$d/$n" ]; then printf 'rp:missing %s\n' "$n"
+  fi
+done
+f=`+q+`
+if [ -d "$f" ]; then printf 'rp:dir %s\n' `+host.Quote(j.t.Bin)+`
 elif [ -e "$f" ]; then echo rp:exists
   t=; command -v timeout >/dev/null 2>&1 && t="timeout 5"
   v=$($t "$f" --version </dev/null 2>&1) && printf '%s\n' "$v" | head -n 20
@@ -369,8 +398,14 @@ exit 0`)
 		return "", err
 	}
 	before, out, exists := strings.Cut(out, "rp:exists\n")
-	if !exists && strings.Contains(before, "rp:dir") {
-		return "", fmt.Errorf("%s is a directory", target)
+	var missing []string // of the extra programs
+	for _, l := range strings.Split(before, "\n") {
+		if n, ok := strings.CutPrefix(l, "rp:dir "); ok {
+			return "", fmt.Errorf("%s is a directory", path.Join(dest, n))
+		}
+		if n, ok := strings.CutPrefix(l, "rp:missing "); ok {
+			missing = append(missing, n)
+		}
 	}
 	old := ""
 	if exists {
@@ -378,13 +413,23 @@ exit 0`)
 			old = "unknown version"
 		}
 	}
+	add := "" // what is added to a main program that is up to date
 	if order, ok := Compare(old, j.version); exists && ok && !j.Force {
-		if order == 0 {
-			return upToDate(old), nil
-		}
 		if order > 0 {
+			if len(missing) > 0 {
+				j.note("not installed: %s", strings.Join(missing, ", "))
+			}
 			return leftAlone(old, j.version), nil
 		}
+		if order == 0 {
+			if len(missing) == 0 {
+				return upToDate(old), nil
+			}
+			add = strings.Join(missing, ", ")
+		}
+	}
+	if j.Test && add != "" {
+		return fmt.Sprintf("would add %s from %s", add, j.asset.Name), nil
 	}
 	if j.Test {
 		return j.would(old), nil
@@ -394,28 +439,45 @@ exit 0`)
 	if err != nil {
 		return "", err
 	}
+	names := j.bins()
+	locals := []string{local}
 	archive := ""
 	if j.kind == match.Tar || j.kind == match.Zip {
-		archive = local
-		pattern := regexp.QuoteMeta(j.t.Bin)
-		if j.t.SrcBin != "" {
-			pattern = match.Expand(j.t.SrcBin, info.Platform)
+		archive, locals = local, nil
+		var want []wanted
+		for i, name := range names {
+			w := wanted{pattern: regexp.QuoteMeta(name), hint: "correct bin in the config"}
+			if i == 0 {
+				w.hint = "set srcbin in the config"
+				if j.t.SrcBin != "" {
+					w.pattern = match.Expand(j.t.SrcBin, info.Platform)
+				}
+			}
+			j.n++
+			w.out = filepath.Join(j.Dir, fmt.Sprintf("bin-%d", j.n))
+			want, locals = append(want, w), append(locals, w.out)
 		}
-		j.n++
-		bin := filepath.Join(j.Dir, fmt.Sprintf("bin-%d", j.n))
-		if err := ExtractBinary(local, j.kind, pattern, bin); err != nil {
+		others, err := extract(archive, j.kind, want)
+		if err != nil {
 			return "", err
 		}
-		local = bin
+		if len(others) > 0 && !j.told[j.asset.URL] {
+			if j.told == nil {
+				j.told = map[string]bool{}
+			}
+			j.told[j.asset.URL] = true
+			j.note("the archive has more programs, which bin in the config can list: %s", strings.Join(others, ", "))
+		}
 	}
 	dir, remove, err := j.h.TempDir(j.ctx)
 	if err != nil {
 		return "", err
 	}
 	defer remove()
-	tmp := path.Join(dir, "binary")
-	if err := j.h.Put(j.ctx, local, tmp); err != nil {
-		return "", err
+	for i, name := range names {
+		if err := j.h.Put(j.ctx, locals[i], path.Join(dir, name)); err != nil {
+			return "", err
+		}
 	}
 	var run runner = j.h.RunRoot
 	if j.h.IsLocal() {
@@ -424,21 +486,35 @@ exit 0`)
 			run = j.h.Run
 		}
 	}
-	// Copy next to the target, then rename: safe while the program runs.
+	// Copy next to the targets, then rename: safe while a program runs. The main
+	// one goes last, as its version tells the next run whether all is done.
+	order := append(slices.Clone(j.t.Extra), j.t.Bin)
 	if _, err := run(j.ctx, fmt.Sprintf(`set -e
-mkdir -p %s
-new=%s.new.$$
-trap 'rm -f "$new"' EXIT
-cp %s "$new"
-chmod 755 "$new"
-mv -f "$new" %s`, host.Quote(dest), q, host.Quote(tmp), q)); err != nil {
-		return "", fmt.Errorf("installing %s: %w", target, err)
+src=%s
+d=%s
+set -- %s
+mkdir -p "$d"
+trap 'for n; do rm -f "$d/$n.new.$$"; done' EXIT
+for n; do
+  cp "$src/$n" "$d/$n.new.$$"
+  chmod 755 "$d/$n.new.$$"
+done
+for n; do mv -f "$d/$n.new.$$" "$d/$n"; done`, host.Quote(dir), host.Quote(dest), quoteAll(order))); err != nil {
+		return "", fmt.Errorf("installing %s in %s: %w", strings.Join(names, ", "), dest, err)
 	}
 	now := normal(j.version)
 	if now == "" {
 		now = j.version
 	}
-	text := j.did(old, now) + " in " + dest
+	var text string
+	if add != "" {
+		text = fmt.Sprintf("added %s (%s) in %s", add, j.kind, dest)
+	} else {
+		text = j.did(old, now) + " in " + dest
+		if len(names) > 1 {
+			text += ": " + strings.Join(names, ", ")
+		}
+	}
 	if archive != "" {
 		text += j.man(archive, dest, info, run)
 	}

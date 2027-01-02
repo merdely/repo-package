@@ -355,6 +355,89 @@ func TestManPages(t *testing.T) {
 	}
 }
 
+func TestSeveralPrograms(t *testing.T) {
+	w := newWorld(t)
+	w.write(".config/repo-package/config.toml", `
+[package.age]
+repo = "o/age"
+bin = ["age", "age-keygen", "age-inspect"]
+post_upgrade = 'echo ran >>"$R/hook"'
+[package.typo]
+repo = "o/age"
+bin = ["age", "age-keygne"]
+[package.tool]
+bin = ["tool", "tool-x"]
+repo = "o/tool"
+`)
+	w.asset("age-v2.0.0-linux-amd64", "a plain program")
+	w.asset("age-v2.0.0-linux-amd64.tar.gz", targz("age", "#!/bin/sh\necho v2.0.0\n",
+		"age-keygen", "new keygen", "age-inspect", "new inspect", "age-other", "x", "age.1", ".TH AGE 1\n"))
+	w.asset("age-v2.0.0-linux-amd64.tar.gz.proof", "proof")
+	bin := "/usr/local/bin"
+	files := func(h string) string {
+		es, _ := os.ReadDir(filepath.Join(w.dir, "hosts", h, bin))
+		var n []string
+		for _, e := range es {
+			n = append(n, e.Name())
+		}
+		return strings.Join(n, " ")
+	}
+	for _, h := range []string{"new", "old", "part", "newer", "dir", "bad"} {
+		w.host(h, "alpine", "", "", "x86_64", "")
+	}
+	w.write("hosts/old"+bin+"/age", "#!/bin/sh\necho v1.0.0\n")
+	w.write("hosts/old"+bin+"/age-keygen", "old keygen")
+	w.write("hosts/part"+bin+"/age", "#!/bin/sh\necho v2.0.0\n")
+	w.write("hosts/part"+bin+"/age-keygen", "new keygen")
+	w.write("hosts/newer"+bin+"/age", "#!/bin/sh\necho v3.0.0\n")
+	_ = os.Mkdir(filepath.Join(w.dir, "hosts/dir"+bin+"/age-keygen"), 0o755)
+
+	w.has(w.run(0, "--test", "--host", "new,old,part", "age"), "would install age-v2.0.0-linux-amd64.tar.gz",
+		"would replace 1.0.0", "would add age-inspect from age-v2.0.0-linux-amd64.tar.gz")
+	if len(w.downloads) != 0 || files("part") != "age age-keygen" {
+		t.Error("--test was not a dry run")
+	}
+	w.has(w.run(1, "--host", "new,old,part,newer,dir", "age"),
+		"installed 2.0.0 (tar) in /usr/local/bin: age, age-keygen, age-inspect, 1 man page in",
+		"updated 1.0.0 -> 2.0.0 (tar) in /usr/local/bin: age, age-keygen, age-inspect",
+		"added age-inspect (tar) in /usr/local/bin",
+		"left alone: installed 3.0.0 is newer", "note: not installed: age-keygen, age-inspect",
+		"/usr/local/bin/age-keygen is a directory", "4 ok, 1 failed")
+	for _, h := range []string{"new", "old", "part"} {
+		if files(h) != "age age-inspect age-keygen" || w.read("hosts/"+h+bin+"/age-keygen") != "new keygen" {
+			t.Errorf("%s has %s", h, files(h))
+		}
+		if fi, err := os.Stat(filepath.Join(w.dir, "hosts", h, bin, "age-keygen")); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: %v %v", h, fi, err)
+		}
+	}
+	if w.read("hosts/old/hook") != "ran\n" || w.read("hosts/part/hook") != "" {
+		t.Error("post_upgrade must run for the upgrade only")
+	}
+	w.downloads = map[string]int{}
+	w.has(w.run(0, "--host", "new,old,part", "age"), "up to date (2.0.0)")
+	if len(w.downloads) != 0 {
+		t.Errorf("downloaded %v", w.downloads)
+	}
+
+	// A wrong name changes nothing and shows the right ones.
+	w.has(w.run(1, "--host", "bad", "typo"), `0 files in`, `match "age-keygne"; correct bin in the config. Files: dir/age, dir/age-keygen`)
+	if files("bad") != "" {
+		t.Errorf("bad has %s", files("bad"))
+	}
+	w.has(w.run(1, "-x", "--host", "bad", "age"), "bin lists several programs, but type executable has only one")
+
+	// A native package decides itself what it contains.
+	w.host("deb", "debian", "", "deb", "x86_64", "")
+	w.has(w.run(0, "--host", "deb", "tool"), "installed 2.0.0 (deb)")
+
+	// This machine, in the home directory.
+	w.has(w.run(0, "--user", "--arch", "amd64", "--stdlib", "gnu", "age"), "installed 2.0.0 (tar)")
+	if w.read(".local/bin/age-inspect") != "new inspect" {
+		t.Error("user install is incomplete")
+	}
+}
+
 func TestPostUpgrade(t *testing.T) {
 	w := newWorld(t)
 	w.write(".config/repo-package/config.toml", `

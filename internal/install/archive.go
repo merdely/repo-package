@@ -23,55 +23,106 @@ type entry struct {
 	exec bool
 }
 
-// ExtractBinary finds the one file in the archive whose base name matches
-// pattern and writes it to out. Names inside the archive never become paths.
-func ExtractBinary(archive string, kind match.Kind, pattern, out string) error {
-	re, err := regexp.Compile("^(?:" + pattern + ")$")
-	if err != nil {
-		return fmt.Errorf("bad srcbin: %w", err)
-	}
-	var all, found []entry
-	err = walk(archive, kind, func(e entry, _ io.Reader) (bool, error) {
+// wanted is a program to take out of an archive.
+type wanted struct {
+	pattern string // matches the whole base name
+	hint    string // what to do when it is not found
+	out     string // local file to write
+}
+
+// libraryRE matches shared libraries, which are often marked executable.
+var libraryRE = regexp.MustCompile(`\.(so|dylib)(\.|$)`)
+
+// extract finds the one file for each wanted program and writes it out. Names
+// inside the archive never become paths. It also returns the names of compiled
+// programs nobody asked for.
+func extract(archive string, kind match.Kind, want []wanted) (others []string, err error) {
+	var all, programs []entry
+	err = walk(archive, kind, func(e entry, r io.Reader) (bool, error) {
 		all = append(all, e)
-		if re.MatchString(path.Base(e.name)) {
-			found = append(found, e)
+		if e.exec && !libraryRE.MatchString(path.Base(e.name)) {
+			magic := make([]byte, 4)
+			if _, err := io.ReadFull(r, magic); err == nil && compiled(magic) {
+				programs = append(programs, e)
+			}
 		}
 		return false, nil
 	})
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", filepath.Base(archive), err)
+		return nil, fmt.Errorf("reading %s: %w", filepath.Base(archive), err)
 	}
-	if len(found) > 1 {
-		// Shell completions often share the binary's name but are not executable.
-		var x []entry
-		for _, e := range found {
-			if e.exec {
-				x = append(x, e)
-			}
+	outs := map[entry]string{}
+	for _, w := range want {
+		e, err := find(filepath.Base(archive), all, w)
+		if err != nil {
+			return nil, err
 		}
-		if len(x) == 1 {
-			found = x
+		if outs[e] != "" {
+			return nil, fmt.Errorf("%s in %s matches two of the programs to install", e.name, filepath.Base(archive))
+		}
+		outs[e] = w.out
+	}
+	for _, e := range programs {
+		if outs[e] == "" {
+			others = append(others, path.Base(e.name))
 		}
 	}
-	if len(found) != 1 {
-		show := found
-		if len(found) == 0 {
-			show = all
-		}
-		return fmt.Errorf("%d files in %s match %q; set srcbin in the config. Files: %s",
-			len(found), filepath.Base(archive), pattern, list(show))
-	}
-	return walk(archive, kind, func(e entry, r io.Reader) (bool, error) {
-		if e != found[0] {
+	return others, walk(archive, kind, func(e entry, r io.Reader) (bool, error) {
+		out := outs[e]
+		if out == "" {
 			return false, nil
 		}
+		delete(outs, e)
 		f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o700)
 		if err != nil {
 			return true, err
 		}
 		_, err = io.Copy(f, r)
-		return true, errors.Join(err, f.Close())
+		return len(outs) == 0, errors.Join(err, f.Close())
 	})
+}
+
+// find returns the one entry that w asks for.
+func find(archive string, all []entry, w wanted) (entry, error) {
+	re, err := regexp.Compile("^(?:" + w.pattern + ")$")
+	if err != nil {
+		return entry{}, fmt.Errorf("bad srcbin: %w", err)
+	}
+	var found, x, rest []entry
+	for _, e := range all {
+		if re.MatchString(path.Base(e.name)) {
+			found = append(found, e)
+		}
+	}
+	show := found
+	if len(found) == 0 {
+		show = all
+	}
+	for _, e := range show {
+		if e.exec {
+			x = append(x, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	if len(found) > 1 && len(x) == 1 {
+		// Shell completions often share the binary's name but are not executable.
+		return x[0], nil
+	}
+	return entry{}, fmt.Errorf("%d files in %s match %q; %s. Files: %s",
+		len(found), archive, w.pattern, w.hint, list(append(x, rest...)))
+}
+
+// compiled reports whether a file starts like an ELF or Mach-O program.
+func compiled(magic []byte) bool {
+	switch string(magic) {
+	case "\x7fELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe":
+		return true
+	}
+	return false
 }
 
 func list(es []entry) string {

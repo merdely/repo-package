@@ -60,7 +60,8 @@ repo = "VictoriaMetrics/VictoriaMetrics"
 func TestLoadRejects(t *testing.T) {
 	for _, s := range []string{
 		"[package.a]\nregx = 'x'", "[package.a]\ntype = 'msi'", "[package.a]\nregex = '('",
-		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
+		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[package.a]\nbin = ['x', 'y/z']", "[package.a]\nbin = ['x', 'x']", "[package.a]\nbin = ['x', '']",
+		"[package.a]\nbin = ['x', '..']", "[package.a]\nbin = 3", "[package.a]\nbin = ['x', 3]", "[package.a]\ntype = 'appimage'\nbin = ['x', 'y']", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
 	} {
 		if _, err := load(t, s); err == nil {
 			t.Errorf("accepted %q", s)
@@ -80,11 +81,15 @@ func TestExampleLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Package) != 17 {
-		t.Errorf("got %d packages, want 17", len(c.Package))
+	if len(c.Package) != 18 {
+		t.Errorf("got %d packages, want 18", len(c.Package))
 	}
 	g, err := c.Resolve("vlogscli")
 	if err != nil || g.Slug() != "VictoriaMetrics/VictoriaLogs" || g.Bin != "vlogscli-prod" {
+		t.Errorf("%+v %v", g, err)
+	}
+	g, err = c.Resolve("FiloSottile/age")
+	if err != nil || g.Bin != "age" || strings.Join(g.Extra, " ") != "age-keygen age-inspect" {
 		t.Errorf("%+v %v", g, err)
 	}
 }

@@ -20,7 +20,7 @@ type Package struct {
 	Repo          string `toml:"repo"`
 	Regex         string `toml:"regex"`
 	SrcBin        string `toml:"srcbin"`
-	Bin           string `toml:"bin"`
+	Bins          Names  `toml:"bin"`
 	PkgName       string `toml:"pkgname"`
 	Type          string `toml:"type"`
 	Dest          string `toml:"dest"`
@@ -28,6 +28,29 @@ type Package struct {
 	// PostUpgrade is a shell command to run on the host after an upgrade.
 	PostUpgrade     string `toml:"post_upgrade"`
 	PostUpgradeUser string `toml:"post_upgrade_user"`
+}
+
+// Names is one name or a list of them.
+type Names []string
+
+// UnmarshalTOML accepts a string or a list of strings.
+func (n *Names) UnmarshalTOML(v any) error {
+	if s, ok := v.(string); ok {
+		if s != "" {
+			*n = Names{s}
+		}
+		return nil
+	}
+	l, ok := v.([]any)
+	for _, e := range l {
+		s, isString := e.(string)
+		ok = ok && isString
+		*n = append(*n, s)
+	}
+	if !ok {
+		return errors.New("bin must be a name or a list of names")
+	}
+	return nil
 }
 
 // Host holds overrides for one host.
@@ -45,6 +68,8 @@ type Config struct {
 // Target is a package request with its settings applied.
 type Target struct {
 	Forge, Owner, Name string
+	Bin                string   // the main program; its version counts
+	Extra              []string // more programs from the same archive
 	Package
 }
 
@@ -89,8 +114,18 @@ func (c *Config) validate() error {
 		if e.PostUpgradeUser != "" && (e.PostUpgrade == "" || !userRE.MatchString(e.PostUpgradeUser)) {
 			return fmt.Errorf("package %q: post_upgrade_user must be a user name, with post_upgrade set too", name)
 		}
-		if strings.Contains(e.Bin, "/") {
-			return fmt.Errorf("package %q: bin must be a file name; use dest for the directory", name)
+		seen := map[string]bool{}
+		for _, b := range e.Bins {
+			if b == "" || b == "." || b == ".." || strings.ContainsAny(b, "/\n") {
+				return fmt.Errorf("package %q: bin %q must be a file name; use dest for the directory", name, b)
+			}
+			if seen[b] {
+				return fmt.Errorf("package %q: bin has %q twice", name, b)
+			}
+			seen[b] = true
+		}
+		if k := match.Kind(e.Type); len(e.Bins) > 1 && (k == match.Exec || k == match.AppImage) {
+			return fmt.Errorf("package %q: type %s is a single program, but bin lists several", name, k)
 		}
 		if _, _, _, err := splitRepo(entryRepo(name, e)); err != nil {
 			return fmt.Errorf("package %q: %w", name, err)
@@ -181,9 +216,9 @@ func newTarget(repo string, e Package) (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
-	t := Target{Forge: f, Owner: o, Name: n, Package: e}
-	if t.Bin == "" {
-		t.Bin = n
+	t := Target{Forge: f, Owner: o, Name: n, Package: e, Bin: n}
+	if len(e.Bins) > 0 {
+		t.Bin, t.Extra = e.Bins[0], e.Bins[1:]
 	}
 	return t, nil
 }

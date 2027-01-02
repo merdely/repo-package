@@ -3,7 +3,10 @@
 # [package.NAME]   NAME is what you type; it may stand for any repo
 # repo           = "owner/repo"  default: NAME/NAME on GitHub; or "codeberg.org/owner/repo"
 # bin            = "file"        installed file name (default: the repo name)
-# srcbin         = "regex"       name of the binary inside an archive (default: bin)
+#                  ["file", "file2"]  install several programs from one tarball or zip;
+#                                the first is the main one, whose version counts
+# srcbin         = "regex"       name of the binary inside an archive (default: bin);
+#                                with several, of the first one
 # pkgname        = "name"        name the package manager uses (default: the repo name)
 # regex          = "regex"       which release file to use, matched against its URL
 # type           = "deb|rpm|pacman|tar|zip|executable|appimage"   always use this type
@@ -21,6 +24,10 @@
 # [host.NAME]      overrides detection for one host, named as given to --host
 # arch   = "amd64|arm64"
 # stdlib = "gnu|musl"
+
+[package.age]
+repo = 'FiloSottile/age'
+bin = ['age', 'age-keygen', 'age-inspect']
 
 [package.chezmoi]
 repo = 'twpayne/chezmoi'

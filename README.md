@@ -74,6 +74,18 @@ Most repos need none. When a repo names its files unusually, add an entry to
 explains every setting. If several files fit equally well, repo-package lists them and
 stops rather than guess; a `regex` in the config settles it.
 
+To install several programs from one tarball or zip, list them:
+
+    [package.age]
+    repo = "FiloSottile/age"
+    bin = ["age", "age-keygen", "age-inspect"]
+
+The first is the main program: its version decides whether the host is up to date. If one
+of the others is missing on a host, they are installed again. A name that is not in the
+archive stops the install before anything changes. Compiled programs in the archive that
+are not listed are mentioned in a note. Hosts that get a deb, rpm or pacman package ignore
+the list.
+
 To run a command on the host after an upgrade, for example to restart a service:
 
     [package.atuin]
