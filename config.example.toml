@@ -11,6 +11,8 @@
 # regex          = "regex"       which release file to use, matched against its URL
 # type           = "deb|rpm|pacman|tar|zip|executable|appimage"   always use this type
 # dest           = "/dir"        directory for binaries (default: /usr/local/bin)
+# user           = true          always install like --user: no root, in ~/.local/bin of the
+#                                user you log in as, ignoring dest; --no-user overrides it
 # release_search = "regex"       use the newest release whose whole tag matches
 # post_upgrade   = "command"     shell command to run on the host after an upgrade; not
 #                                run for a first install or when already up to date

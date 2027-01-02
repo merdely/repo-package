@@ -64,6 +64,7 @@ most useful:
 | `--force` | install even when up to date; also replaces a newer version |
 | `-d` `-r` `-p` `-t` `-z` `-x` `-a` | use only a deb, rpm, pacman package, tarball, zip, executable or AppImage |
 | `--user` | no root: log in as your usual ssh user (or `USER@HOST`) and put a binary in that user's `~/.local/bin` |
+| `--no-user` | install as root even if the config says `user = true` |
 
 Set `GITHUB_TOKEN` if you reach GitHub's limit of 60 requests an hour. Each package
 takes one request per run, however many hosts there are.
@@ -86,6 +87,16 @@ of the others is missing on a host, they are installed again. A name that is not
 archive stops the install before anything changes. Compiled programs in the archive that
 are not listed are mentioned in a note. Hosts that get a deb, rpm or pacman package ignore
 the list.
+
+To always install a program like `--user` does, set that in its entry:
+
+    [package.age]
+    repo = "FiloSottile/age"
+    user = true
+
+`--no-user` overrides it for one run. One run can mix both kinds of install; each host
+then gets two ssh logins, one as root and one as you. Changing the setting does not remove
+a copy that is already installed in the other place.
 
 To run a command on the host after an upgrade, for example to restart a service:
 

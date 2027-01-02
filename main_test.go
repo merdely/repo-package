@@ -309,6 +309,35 @@ func TestUserInstallOnRemoteHosts(t *testing.T) {
 	w.has(w.run(1, "--host", "joe@b", "o/tool"), "joe@b is not root (uid 1000); use --user")
 }
 
+func TestUserInConfig(t *testing.T) {
+	w := newWorld(t)
+	w.write(".config/repo-package/config.toml", "[package.mine]\nrepo = \"o/tool\"\nbin = \"tool\"\nuser = true\ndest = \"/opt/x\"\n")
+	w.host("a", "debian", "", "deb", "x86_64", "")
+
+	// Both kinds in one run, each with its own login.
+	out := w.run(0, "--host", "a", "mine", "o/other")
+	w.has(out, "tool installed 2.0.0 (tar) in "+w.dir+"/hosts/a/home/.local/bin", "other installed 2.0.0 (deb)", "2 ok, 0 failed")
+	l := "\n" + w.read("log")
+	for _, s := range []string{"\na connect", "\nroot@a connect", "\na exit", "\nroot@a exit"} {
+		if strings.Count(l, s) != 1 {
+			t.Errorf("want one %q in:\n%s", s, l)
+		}
+	}
+	w.write("log", "")
+	w.has(w.run(0, "--host", "a", "mine"), "up to date (2.0.0)")
+	if strings.Contains(w.read("log"), "root@") {
+		t.Error("logged in as root for a user install")
+	}
+
+	w.write("log", "")
+	w.host("b", "debian", "", "deb", "x86_64", "")
+	w.has(w.run(0, "--no-user", "--host", "b", "mine"), "installed 2.0.0 (deb)")
+	if !strings.HasPrefix(w.read("log"), "root@b connect") || w.read("hosts/b/home/.local/bin/tool") != "" {
+		t.Error("--no-user did not override the config")
+	}
+	w.has(w.run(1, "-d", "--host", "b", "mine"), "deb packages need root and cannot be a user install (see --no-user)")
+}
+
 func TestManPages(t *testing.T) {
 	w := newWorld(t)
 	page := ".TH TOOL 1\nversion two\n"
@@ -523,7 +552,7 @@ func TestManPageIsComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := string(b)
-	for _, o := range regexp.MustCompile(`(?m)(?:^ +|, +)(--?[a-z]+)`).FindAllStringSubmatch(usage, -1) {
+	for _, o := range regexp.MustCompile(`(?m)(?:^ +|, +)(--?[a-z-]+)`).FindAllStringSubmatch(usage, -1) {
 		if !regexp.MustCompile(`(?m)^\.B.*` + regexp.QuoteMeta(strings.ReplaceAll(o[1], "-", `\-`)) + `\b`).MatchString(page) {
 			t.Errorf("option %s is missing", o[1])
 		}
@@ -540,7 +569,7 @@ func TestManPageIsComplete(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	w := newWorld(t)
 	for _, args := range [][]string{
-		{}, {"--nope", "a/b"}, {"--host", "", "a/b"}, {"--host"}, {"-d", "-r", "a/b"}, {"--user", "-d", "a/b"}, {"--package", "a/b"},
+		{}, {"--nope", "a/b"}, {"--host", "", "a/b"}, {"--host"}, {"-d", "-r", "a/b"}, {"--user", "-d", "a/b"}, {"--user", "--no-user", "a/b"}, {"--package", "a/b"},
 		{"--arch", "vax", "a/b"}, {"--dest", "bin", "a/b"}, {"-c", "/nonexistent", "a/b"}, {"a//b"},
 	} {
 		w.run(2, args...)

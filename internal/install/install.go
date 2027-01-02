@@ -26,7 +26,6 @@ type Installer struct {
 	Dir   string     // private local directory
 	Kind  match.Kind // forced kind, or empty
 	Dest  string     // forced directory for binaries, or empty
-	User  bool       // binary in the login user's ~/.local/bin, without root
 	Force bool
 	Test  bool
 
@@ -65,13 +64,13 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	}
 	var kinds []match.Kind
 	switch {
-	case forced.IsPackage() && in.User:
-		return Result{}, fmt.Errorf("%s packages need root and cannot be a user install", forced)
+	case forced.IsPackage() && t.User:
+		return Result{}, fmt.Errorf("%s packages need root and cannot be a user install (see --no-user)", forced)
 	case forced.IsPackage() && forced != info.Native:
 		return Result{}, fmt.Errorf("%s cannot install %s packages", info.Distro, forced)
 	case forced != "":
 		kinds = []match.Kind{forced}
-	case info.Native != "" && !in.User:
+	case info.Native != "" && !t.User:
 		kinds = append([]match.Kind{info.Native}, match.BinaryKinds...)
 	default:
 		kinds = match.BinaryKinds
@@ -99,7 +98,7 @@ func (in *Installer) Install(ctx context.Context, h *host.Host, info host.Info, 
 	if j.asset.SHA256 == "" {
 		j.note("the release gives no checksum for %s", f.Name)
 	}
-	if forced == "" && t.Regex == "" && !in.User && info.Native != "" && !kind.IsPackage() {
+	if forced == "" && t.Regex == "" && !t.User && info.Native != "" && !kind.IsPackage() {
 		j.note("the release has no %s for this host; using %s", info.Native, f.Name)
 	}
 	var text string
@@ -317,11 +316,11 @@ func (j *job) postUpgrade(info host.Info) error {
 		cmd = "PATH=" + host.Quote(j.dest(info)) + ":$PATH; export PATH\n" + cmd
 	}
 	run := j.h.RunRoot
-	if j.User {
+	if j.t.User {
 		run = j.h.Run
 	}
 	line := "sh -c " + host.Quote(cmd)
-	if u := j.t.PostUpgradeUser; u != "" && !j.User {
+	if u := j.t.PostUpgradeUser; u != "" && !j.t.User {
 		// Per-user services find their sockets through XDG_RUNTIME_DIR, which
 		// su does not always set.
 		cmd = `d=/run/user/$(id -u); [ -z "$XDG_RUNTIME_DIR" ] && [ -d "$d" ] && export XDG_RUNTIME_DIR="$d"` + "\n" + cmd
@@ -365,7 +364,7 @@ func (j *job) dest(info host.Info) string {
 	switch {
 	case j.Dest != "":
 		return j.Dest
-	case j.User:
+	case j.t.User:
 		return path.Join(info.Home, ".local/bin")
 	case j.t.Dest != "":
 		return j.t.Dest
@@ -482,7 +481,7 @@ exit 0`)
 	var run runner = j.h.RunRoot
 	if j.h.IsLocal() {
 		// Do not use sudo for a directory the user can write to.
-		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.User {
+		if _, err := j.h.Run(j.ctx, "[ -w "+host.Quote(dest)+" ]"); err == nil || j.t.User {
 			run = j.h.Run
 		}
 	}

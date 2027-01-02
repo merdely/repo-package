@@ -35,6 +35,7 @@ site work too: codeberg.org/owner/repo, git.example.com/owner/repo.
   --dest DIR         directory for binaries (default /usr/local/bin)
   --user             no root: log in as your usual ssh user (or USER@HOST) and put
                      a binary in that user's ~/.local/bin
+  --no-user          install as root even if the config says user = true
   --arch ARCH        use amd64 or arm64 instead of detecting it
   --stdlib LIB       use gnu or musl instead of detecting it
   -c, --config FILE  config file (default ~/.config/repo-package/config.toml)
@@ -71,10 +72,10 @@ func main() {
 }
 
 type options struct {
-	hosts, packages                     list
-	force, test, user, verbose, version bool
-	dest, arch, libc, config            string
-	kind                                match.Kind
+	hosts, packages                             list
+	force, test, user, noUser, verbose, version bool
+	dest, arch, libc, config                    string
+	kind                                        match.Kind
 }
 
 func parse(args []string) (options, error) {
@@ -86,6 +87,7 @@ func parse(args []string) (options, error) {
 	fs.BoolVar(&o.force, "force", false, "")
 	fs.BoolVar(&o.test, "test", false, "")
 	fs.BoolVar(&o.user, "user", false, "")
+	fs.BoolVar(&o.noUser, "no-user", false, "")
 	fs.BoolVar(&o.verbose, "v", false, "")
 	fs.BoolVar(&o.verbose, "verbose", false, "")
 	fs.BoolVar(&o.version, "version", false, "")
@@ -148,6 +150,9 @@ func parse(args []string) (options, error) {
 	if o.dest != "" && !filepath.IsAbs(o.dest) {
 		return o, errors.New("--dest must be an absolute path")
 	}
+	if o.user && o.noUser {
+		return o, errors.New("--user and --no-user exclude each other")
+	}
 	if o.user && o.kind.IsPackage() {
 		return o, fmt.Errorf("--user cannot install %s packages", o.kind)
 	}
@@ -164,6 +169,13 @@ func unique(in list) list {
 		}
 	}
 	return out
+}
+
+// login is a connection to a host, as root or as the user.
+type login struct {
+	h    *host.Host
+	info host.Info
+	err  error
 }
 
 type item struct {
@@ -210,6 +222,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		if err != nil {
 			return bad(err)
 		}
+		t.User = (t.User || o.user) && !o.noUser
 		f, err := newForge(t.Forge)
 		if err != nil {
 			return bad(fmt.Errorf("%s: %w", p, err))
@@ -233,7 +246,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		fmt.Fprintf(stdout, "%s: latest is %s\n", it.target.Slug(), it.rel.Tag)
 	}
 
-	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, User: o.user, Force: o.force, Test: o.test}
+	in := &install.Installer{Dir: dir, Kind: o.kind, Dest: o.dest, Force: o.force, Test: o.test}
 	width := 0
 	for _, h := range o.hosts {
 		width = max(width, len(h))
@@ -243,23 +256,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 		if ctx.Err() != nil {
 			break
 		}
-		var h *host.Host
-		var info host.Info
-		var hostErr error
-		if h, hostErr = host.Open(ctx, name, dir, o.user); hostErr == nil {
-			if o.verbose {
-				h.Verbose = stderr
-			}
-			info, hostErr = h.Probe(ctx, overrides(o, cfg, name))
-		}
+		// Root and user installs log in differently, so each has its own connection,
+		// made when the first package needs it.
+		logins := map[bool]*login{}
 		for _, it := range items {
+			l := logins[it.target.User]
+			if l == nil {
+				l = &login{}
+				logins[it.target.User] = l
+				if l.h, l.err = host.Open(ctx, name, dir, it.target.User); l.err == nil {
+					if o.verbose {
+						l.h.Verbose = stderr
+					}
+					l.info, l.err = l.h.Probe(ctx, overrides(o, cfg, name))
+				}
+			}
 			var res install.Result
-			err := hostErr
+			err := l.err
 			if err == nil {
 				err = it.err
 			}
 			if err == nil {
-				res, err = in.Install(ctx, h, info, it.target, it.rel)
+				res, err = in.Install(ctx, l.h, l.info, it.target, it.rel)
 			}
 			text := res.Text
 			if err != nil {
@@ -269,13 +287,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, newForge 
 				good++
 			}
 			fmt.Fprintf(stdout, "%-*s  %-8s %-6s %s  %s\n", width, name,
-				dash(info.Distro), dash(info.Platform.Arch), it.target.Bin, text)
+				dash(l.info.Distro), dash(l.info.Platform.Arch), it.target.Bin, text)
 			for _, n := range res.Notes {
 				fmt.Fprintf(stdout, "%-*s  note: %s\n", width, "", n)
 			}
 		}
-		if h != nil {
-			h.Close()
+		for _, l := range logins {
+			if l.h != nil {
+				l.h.Close()
+			}
 		}
 	}
 	fmt.Fprintf(stdout, "%d ok, %d failed\n", good, failed)

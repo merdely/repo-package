@@ -17,13 +17,15 @@ import (
 
 // Package holds the settings for one package entry.
 type Package struct {
-	Repo          string `toml:"repo"`
-	Regex         string `toml:"regex"`
-	SrcBin        string `toml:"srcbin"`
-	Bins          Names  `toml:"bin"`
-	PkgName       string `toml:"pkgname"`
-	Type          string `toml:"type"`
-	Dest          string `toml:"dest"`
+	Repo    string `toml:"repo"`
+	Regex   string `toml:"regex"`
+	SrcBin  string `toml:"srcbin"`
+	Bins    Names  `toml:"bin"`
+	PkgName string `toml:"pkgname"`
+	Type    string `toml:"type"`
+	Dest    string `toml:"dest"`
+	// User asks for an install in the login user's ~/.local/bin, without root.
+	User          bool   `toml:"user"`
 	ReleaseSearch string `toml:"release_search"`
 	// PostUpgrade is a shell command to run on the host after an upgrade.
 	PostUpgrade     string `toml:"post_upgrade"`
@@ -107,6 +109,9 @@ func (c *Config) validate() error {
 			if _, err := match.ParseKind(e.Type); err != nil {
 				return fmt.Errorf("package %q: %w", name, err)
 			}
+		}
+		if e.User && match.Kind(e.Type).IsPackage() {
+			return fmt.Errorf("package %q: %s packages need root, so user cannot be true", name, e.Type)
 		}
 		if e.Dest != "" && !filepath.IsAbs(e.Dest) {
 			return fmt.Errorf("package %q: dest must be an absolute path", name)

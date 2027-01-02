@@ -116,7 +116,7 @@ func (j *job) man(archive, dest string, info host.Info, run runner) string {
 	if len(pages) == 0 {
 		return ""
 	}
-	dir := manDir(dest, info.Platform.OS, j.User)
+	dir := manDir(dest, info.Platform.OS, j.t.User)
 	if dir == "" {
 		j.note("man pages not installed: %s has no matching man directory (only a directory named bin has)", dest)
 		return ""

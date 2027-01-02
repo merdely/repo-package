@@ -61,7 +61,7 @@ func TestLoadRejects(t *testing.T) {
 	for _, s := range []string{
 		"[package.a]\nregx = 'x'", "[package.a]\ntype = 'msi'", "[package.a]\nregex = '('",
 		"[package.a]\ndest = 'bin'", "[package.a]\nbin = 'x/y'", "[package.a]\nbin = ['x', 'y/z']", "[package.a]\nbin = ['x', 'x']", "[package.a]\nbin = ['x', '']",
-		"[package.a]\nbin = ['x', '..']", "[package.a]\nbin = 3", "[package.a]\nbin = ['x', 3]", "[package.a]\ntype = 'appimage'\nbin = ['x', 'y']", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
+		"[package.a]\nbin = ['x', '..']", "[package.a]\nbin = 3", "[package.a]\nuser = 'yes'", "[package.a]\nuser = true\ntype = 'deb'", "[package.a]\nbin = ['x', 3]", "[package.a]\ntype = 'appimage'\nbin = ['x', 'y']", "[package.a]\npost_upgrade_user = 'mike'", "[package.a]\npost_upgrade = 'x'\npost_upgrade_user = '-c id'", "[host.h]\narch = 'vax'", "nonsense",
 	} {
 		if _, err := load(t, s); err == nil {
 			t.Errorf("accepted %q", s)

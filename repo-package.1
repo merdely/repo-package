@@ -80,6 +80,10 @@ Work without root: log in as your usual ssh user (or
 and put a binary in that user's
 .IR ~/.local/bin .
 .TP
+.B \-\-no\-user
+Install as root even if the configuration file says
+.BR "user = true" .
+.TP
 .BI \-\-arch " ARCH"
 Use
 .B amd64
@@ -174,6 +178,16 @@ Always use this type of file:
 .TP
 .B dest
 The directory for binaries.
+.TP
+.B user
+If
+.BR true ,
+always install as with
+.BR \-\-user ,
+ignoring
+.BR dest .
+.B \-\-no\-user
+overrides it.
 .TP
 .B release_search
 Use the newest release whose whole tag matches this regular expression.
